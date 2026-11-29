@@ -269,7 +269,12 @@ function exitAndEntry<
           }
         }
       } catch (err) {
-        console.error(`small-state: ${String(err)}`, { runtimeId: rtOutbound.id, state: lca, location: `exitHooks[${i!}]`, rawError: err })
+        console.error(`small-state: ${String(err)}`, {
+          runtimeId: rtOutbound.id,
+          state: lca,
+          location: `exitHooks[${i!}]`,
+          rawError: err,
+        })
         throw err
       }
     }
@@ -318,7 +323,12 @@ function exitAndEntry<
       }
     } catch (err) {
       const pth = ST_DELIM + fullToSplittees[i]?.join(ST_DELIM)
-      console.error(`small-state: ${String(err)}`, { runtimeId: rtOutbound.id, state: pth, location: `entryHooks[${j!}]`, rawError: err })
+      console.error(`small-state: ${String(err)}`, {
+        runtimeId: rtOutbound.id,
+        state: pth,
+        location: `entryHooks[${j!}]`,
+        rawError: err,
+      })
       throw err
     }
     internalQueue.push(...genChildDoneEvents(accReachedFinal, makeFnBaseParam(), crrStates, stateCatalog))

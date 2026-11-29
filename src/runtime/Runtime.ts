@@ -163,7 +163,9 @@ export class Runtime<M extends AnyMachine> {
   #_send(event: SendFnEvent<M>) {
     const eventObj = (typeof event === 'string' ? { type: event } : event) as E<M>
     if (this.#snapshot.runtimeStatus !== 'active') {
-      console.warn(`RT"${this.id}"> Event "${eventObj.type}" was sent to non-active runtime. runtimeStatus:"${this.#snapshot.runtimeStatus}"`)
+      console.warn(
+        `RT"${this.id}"> Event "${eventObj.type}" was sent to non-active runtime. runtimeStatus:"${this.#snapshot.runtimeStatus}"`,
+      )
       return this
     }
     this.#enqueueEvent(eventObj)
@@ -279,15 +281,17 @@ export class Runtime<M extends AnyMachine> {
       this.#realContext = newRealContext
       context = !newRealContext
         ? newRealContext
-        : deepFreeze(Object.entries(newRealContext).reduce(
-          (acc, [k, v]) => {
-            if (!k.startsWith('_')) {
-              acc[k as keyof X_RemovePrivateKeys<C<M>>] = v
-            }
-            return acc
-          },
-          {} as X_RemovePrivateKeys<C<M>>,
-        ))
+        : deepFreeze(
+          Object.entries(newRealContext).reduce(
+            (acc, [k, v]) => {
+              if (!k.startsWith('_')) {
+                acc[k as keyof X_RemovePrivateKeys<C<M>>] = v
+              }
+              return acc
+            },
+            {} as X_RemovePrivateKeys<C<M>>,
+          ),
+        )
     }
 
     return (doneEvent?: DoneEBody<unknown>) => {

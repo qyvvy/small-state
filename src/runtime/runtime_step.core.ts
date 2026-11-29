@@ -157,14 +157,16 @@ function x_removeConflictedTransitions(
   return [...stateStayingTExecs, ...tmp1, ...tmp2]
 }
 
+// stateRoute の末端に至るために x_findDeepestTransitions を再帰呼び出し
+// X_TransitionCandidate を得るのが目的。すでに下層から得ていたならそのまま上に返す
 function o_findChildOrSelfTransition(
   stPath: string,
   stateRoute: StateRoute,
   childIdx: number,
   activeParallelSet: Set<string>,
   stateCatalog: Map<string, NormalizedStateItemBoth>,
-  findTransition: (
-    stItemDef: TopLvStDefItem<string>,
+  findTransitionInState: (
+    stItemDef: TopLvStDefItem<string> | NStateItemDef<string>,
     eType: string | InternalEType,
   ) => { tIndex: number; transition: NormalizedTransition } | undefined,
   eType: string,
@@ -175,13 +177,13 @@ function o_findChildOrSelfTransition(
     stPath,
     activeParallelSet,
     stateCatalog,
-    findTransition,
+    findTransitionInState,
     eType,
   )
   if (childCandidates.length) {
     return [childCandidates, []]
   }
-  const result = findTransition(x_getStItemDef(stPath, stateCatalog), eType)
+  const result = findTransitionInState(x_getStItemDef(stPath, stateCatalog), eType)
   const leaves: string[] = cLeaves.length ? cLeaves : [stPath]
   if (!result) {
     return [[], leaves]
@@ -198,8 +200,8 @@ function x_findDeepestTransitions(
   parentPath: string,
   activeParallelSet: Set<string>,
   stateCatalog: Map<string, NormalizedStateItemBoth>,
-  findTransition: (
-    stItemDef: TopLvStDefItem<string>,
+  findTransitionInState: (
+    stItemDef: TopLvStDefItem<string> | NStateItemDef<string>,
     eType: string | InternalEType,
   ) => { tIndex: number; transition: NormalizedTransition } | undefined,
   eType: string = '',
@@ -215,7 +217,7 @@ function x_findDeepestTransitions(
       idx + 1,
       activeParallelSet,
       stateCatalog,
-      findTransition,
+      findTransitionInState,
       eType,
     )
   }
@@ -231,7 +233,7 @@ function x_findDeepestTransitions(
       0,
       activeParallelSet,
       stateCatalog,
-      findTransition,
+      findTransitionInState,
       eType,
     )
     if (resultCandidates.length) {
@@ -244,7 +246,7 @@ function x_findDeepestTransitions(
   if (accTCandidates.length) {
     return [accTCandidates, []]
   }
-  const result = findTransition(x_getStItemDef(parallelRoot, stateCatalog), eType)
+  const result = findTransitionInState(x_getStItemDef(parallelRoot, stateCatalog), eType)
   if (!result) {
     return [[], accLeaves]
   }
@@ -441,7 +443,7 @@ function o_readyToFindInternalEventTransition<C extends MContext, Ex extends Sen
 ) {
   const _evalGuard = readyToEvalGuard(fnBaseParam, machineGuards)
 
-  return ({ internalEvents }: TopLvStDefItem<string>, eType: string) => {
+  return ({ internalEvents }: TopLvStDefItem<string> | NStateItemDef<string>, eType: string) => {
     const internalEType = eType as InternalEType
     if (Object.hasOwn(internalEvents, internalEType)) {
       const cond = internalEvents[internalEType]!.cond
@@ -464,7 +466,7 @@ function o_readyToFindTransitionByEvent<C extends MContext, Ex extends SendableE
   const _evalGuard = readyToEvalGuard(fnBaseParam, machineGuards)
 
   // statePath に設定されているイベント eType から guard が一番最初に通った transition を返す
-  return ({ events }: TopLvStDefItem<string>, eType: string) => {
+  return ({ events }: TopLvStDefItem<string> | NStateItemDef<string>, eType: string) => {
     if (Object.hasOwn(events, eType)) {
       const transitions = events[eType]!
       const tIndex = transitions.findIndex(({ guards }) => !guards.length || guards.every((e) => _evalGuard(e)))
@@ -485,7 +487,7 @@ export function deriveEventTransition<C extends MContext, Ex extends SendableEve
   stateCatalog: Map<string, NormalizedStateItemBoth>,
   topLvDefItem: TopLvStDefItem<string>,
 ): TransitionExec[] {
-  const findTransition = internalEPayload
+  const findTransitionInState = internalEPayload
     ? o_readyToFindInternalEventTransition(fnBaseParam, machineGuards, internalEPayload)
     : o_readyToFindTransitionByEvent(fnBaseParam, machineGuards)
 
@@ -496,12 +498,12 @@ export function deriveEventTransition<C extends MContext, Ex extends SendableEve
     '',
     activeParallelSet,
     stateCatalog,
-    findTransition,
+    findTransitionInState,
     eType,
   )
 
   if (!tCandidates.length) {
-    const result = findTransition(topLvDefItem, eType)
+    const result = findTransitionInState(topLvDefItem, eType)
     if (result) {
       const { transition, tIndex } = result
       tCandidates.push(buildTransitionCandidate(transition, tIndex, '/', cLeaves))
@@ -960,7 +962,7 @@ function o_readyToFindAlwaysTransition<C extends MContext, Ex extends SendableEv
 ) {
   const _evalGuard = readyToEvalGuard(fnBaseParam, machineGuards)
 
-  return ({ internalEvents }: TopLvStDefItem<string>) => {
+  return ({ internalEvents }: TopLvStDefItem<string> | NStateItemDef<string>) => {
     const transitions = internalEvents[':always:']?.transitions
     if (transitions) {
       const tIndex = transitions.findIndex(({ guards }) => !guards.length || guards.every((e) => _evalGuard(e)))
@@ -978,9 +980,9 @@ export function evalAlwaysEvent<C extends MContext, Ex extends SendableEvent, I>
   machineGuards: AnyMachine['internal']['guards'],
   stateCatalog: Map<string, NormalizedStateItemBoth>,
 ) {
-  const findTransition = o_readyToFindAlwaysTransition(fnBaseParam, machineGuards)
+  const findTransitionInState = o_readyToFindAlwaysTransition(fnBaseParam, machineGuards)
   const activeParallelSet = new Set<string>()
-  const [tCandidates] = x_findDeepestTransitions(crrStates, 0, '', activeParallelSet, stateCatalog, findTransition)
+  const [tCandidates] = x_findDeepestTransitions(crrStates, 0, '', activeParallelSet, stateCatalog, findTransitionInState)
 
   const activeParallels = [...activeParallelSet].sort((a, b) => (a > b ? -1 : 1))
   return x_removeConflictedTransitions(tCandidates, activeParallels)
