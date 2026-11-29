@@ -12,9 +12,11 @@ import type {
   ServiceRecord,
   SystemSendableEvent,
 } from '../machine/m.types'
+import { SystemEventSymbol } from '../machine/m.types'
 import { MICROSTEP_LOOP_LIMIT, ST_DELIM } from '../shared/constants'
 import type { Placeholder } from '../shared/general.types'
 import { splitStPath } from '../shared/utils'
+import { RtActionRunner } from './RtActionRunner'
 import type { RuntimeOutbound, StateRoute } from './r.types'
 import type { TransitionExec } from './runtime_step.core'
 import {
@@ -23,30 +25,30 @@ import {
   genChildDoneEvents,
   genExitPathsAndDeleteFromCrrStates,
   launchInvocations,
-  readyAction,
   stopInvocations,
   updateStateRouteForEntry,
 } from './runtime_step.core'
 
-function execTExecActions<Eo extends SendableEvent>(
+function execTExecActions(
   tExecs: TransitionExec[],
-  actionRunner: ReturnType<typeof readyAction<any, any, any, any, any, any, any, any>>,
-  errLocation: string,
-  internalQueueEvent?: Eo,
+  actionRunner: RtActionRunner<any, any, any, any, any, any, any>,
+  errLocation?: string,
 ) {
-  const { execAction, processQueue } = actionRunner
-
   let i: number, tExec: TransitionExec, action: NormalizedAction
   try {
     for (tExec of tExecs) {
       for ([i, action] of tExec.transition.actions.entries()) {
-        execAction(action, internalQueueEvent)
-        processQueue()
+        actionRunner.execAction(action)
+        actionRunner.processQueue()
       }
     }
   } catch (err) {
     const { tIndex, from } = tExec!
-    console.error(`small-state: ${String(err)}`, { state: from, location: `${errLocation}[${tIndex}], actions[${i!}]`, rawError: err })
+    console.error(`small-state: ${String(err)}`, {
+      state: from,
+      location: `${errLocation}[${tIndex}], actions[${i!}]`,
+      rawError: err,
+    })
     throw err
   }
 }
@@ -66,12 +68,13 @@ export function initRuntime<
   crrStates: StateRoute,
   machineInternal: Machine<C, E, I, EM, any, G, A, any, ND>['internal'],
   rtOutbound: RuntimeOutbound<E, EM, S>,
-  event: E = { type: ':init:' } as E,
 ) {
   const { definition, guards, actions } = machineInternal
   const { initial } = definition
 
-  const actionRunner = readyAction<C, E, I, EM, G, A, S, E>(realContext, event, input, guards, actions, rtOutbound)
+  const actionRunner = new RtActionRunner<C, E, I, EM, G, A, S>(
+    { type: ':init:' } as E, realContext, input, guards, actions, rtOutbound,
+  )
 
   const tExecs: TransitionExec[] = [
     {
@@ -83,7 +86,7 @@ export function initRuntime<
   const [hasTransitioned, doneEvent] = runMicrosteps(tExecs, crrStates, actionRunner, machineInternal, rtOutbound)
 
   {
-    const { context } = actionRunner.getResult()
+    const { context } = actionRunner
     return { context, crrStates, hasTransitioned, doneEvent }
   }
 }
@@ -99,17 +102,21 @@ export function macrostep<
   S extends ServiceRecord,
   ND extends NormalizedDefinition,
 >(
-  eType: Ex['type'],
+  rawEvent: Ex,
   internalEPayload: InternalEPayload | undefined,
   crrStates: StateRoute,
-  actionRunner: ReturnType<typeof readyAction<C, E, I, EM, G, A, S, Ex>>,
+  actionRunner: RtActionRunner<C, E, I, EM, G, A, S>,
   machineInternal: Machine<C, E, I, EM, any, G, A, any, ND>['internal'],
   rtOutbound: RuntimeOutbound<E, EM, S>,
 ) {
   const { guards, stateCatalog, topLvDefItem } = machineInternal
 
+  if (SystemEventSymbol in rawEvent) {
+    actionRunner.updateEvent(rawEvent.body as E)
+  }
+
   const tExecs = deriveEventTransition(
-    eType,
+    rawEvent.type,
     internalEPayload,
     actionRunner.makeFnBaseParam(),
     crrStates,
@@ -117,13 +124,16 @@ export function macrostep<
     stateCatalog,
     topLvDefItem,
   )
+  execTExecActions(tExecs, actionRunner)
 
-  execTExecActions(tExecs, actionRunner, eType)
+  if (SystemEventSymbol in rawEvent) {
+    actionRunner.updateEvent(rawEvent.trigger)
+  }
 
   const [hasTransitioned, doneEvent] = runMicrosteps(tExecs, crrStates, actionRunner, machineInternal, rtOutbound)
 
   {
-    const { context } = actionRunner.getResult()
+    const { context } = actionRunner
     return { context, crrStates, hasTransitioned, doneEvent }
   }
 }
@@ -131,7 +141,6 @@ export function macrostep<
 function runMicrosteps<
   C extends MContext,
   E extends SendableEvent,
-  Ex extends E | BuiltinSendableEvent | SystemSendableEvent<E>,
   I,
   EM extends EmittableEvent,
   G extends Record<string, Placeholder>,
@@ -141,7 +150,7 @@ function runMicrosteps<
 >(
   tExecs: TransitionExec[],
   crrStates: StateRoute,
-  actionRunner: ReturnType<typeof readyAction<C, E, I, EM, G, A, S, Ex>>,
+  actionRunner: RtActionRunner<C, E, I, EM, G, A, S>,
   machineInternal: Machine<C, E, I, EM, any, G, A, any, ND>['internal'],
   rtOutbound: RuntimeOutbound<E, EM, S>,
 ) {
@@ -160,6 +169,8 @@ function runMicrosteps<
   const { makeFnBaseParam } = actionRunner
   while (internalQueue.length) {
     const [event, payload] = internalQueue.shift()!
+    const savedEvent = actionRunner.event
+    actionRunner.updateEvent(event as E)
     const internalTExecs = deriveEventTransition(
       event.type,
       payload,
@@ -170,7 +181,8 @@ function runMicrosteps<
       topLvDefItem,
     )
 
-    execTExecActions(internalTExecs, actionRunner, event.type, event)
+    execTExecActions(internalTExecs, actionRunner)
+    actionRunner.updateEvent(savedEvent as E)
 
       ;[hasTransitioned, doneEvent] =
         runExitAndEntryThenAlways(internalTExecs, crrStates, actionRunner, machineInternal, rtOutbound, internalQueue) ||
@@ -183,7 +195,6 @@ function runMicrosteps<
 function runExitAndEntryThenAlways<
   C extends MContext,
   E extends SendableEvent,
-  Ex extends E | BuiltinSendableEvent | SystemSendableEvent<E>,
   I,
   EM extends EmittableEvent,
   G extends Record<string, Placeholder>,
@@ -193,7 +204,7 @@ function runExitAndEntryThenAlways<
 >(
   tExecs: TransitionExec[],
   crrStates: StateRoute,
-  actionRunner: ReturnType<typeof readyAction<C, E, I, EM, G, A, S, Ex>>,
+  actionRunner: RtActionRunner<C, E, I, EM, G, A, S>,
   machineInternal: Machine<C, E, I, EM, any, G, A, any, ND>['internal'],
   rtOutbound: RuntimeOutbound<E, EM, S>,
   internalQueue: Array<[SendableEvent, InternalEPayload]>,
@@ -239,13 +250,12 @@ function exitAndEntry<
 >(
   tExecs: TransitionExec[],
   crrStates: StateRoute,
-  actionRunner: ReturnType<typeof readyAction<C, E, I, EM, G, A, S, Ex>>,
+  actionRunner: RtActionRunner<C, E, I, EM, G, A, S>,
   { guards, services, stateCatalog, definition }: Machine<C, E, I, EM, any, G, A, any, ND>['internal'],
   rtOutbound: RuntimeOutbound<E, EM, S>,
   internalQueue: Array<[SendableEvent, InternalEPayload]>,
 ): [TransitionExec[], hasTransitioned: boolean, doneEvent: DoneEBody<unknown> | undefined] {
   let doneEvent: DoneEBody<unknown> | undefined
-  const { makeFnBaseParam, execAction, processQueue } = actionRunner
 
   for (const { lca, transition } of tExecs) {
     if (lca === undefined) {
@@ -260,8 +270,8 @@ function exitAndEntry<
           const { invocations, exitHooks } = def
           if (exitHooks) {
             for ([i, action] of exitHooks.entries()) {
-              execAction(action)
-              processQueue()
+              actionRunner.execAction(action)
+              actionRunner.processQueue()
             }
           }
           if (invocations.length) {
@@ -280,6 +290,7 @@ function exitAndEntry<
     }
   }
 
+  const { makeFnBaseParam } = actionRunner
   const stChangingTExecs = tExecs.filter(({ transition: { fullTo } }) => fullTo) as Required<TransitionExec>[]
 
   // NOTE: updateStateTreeForEntry は stChangingTExecs が空でも末端リーフ追加して遷移先とするので遷移先がなければ明示的にスキップする必要がある
@@ -299,8 +310,8 @@ function exitAndEntry<
         const { invocations, entryHooks, final, pPath } = def
         if (entryHooks) {
           for ([j, action] of entryHooks.entries()) {
-            execAction(action)
-            processQueue()
+            actionRunner.execAction(action)
+            actionRunner.processQueue()
           }
         }
         if (invocations.length) {

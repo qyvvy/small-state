@@ -1,17 +1,10 @@
 import type {
-  ActionFnParams,
   AnyMachine,
-  BuiltinSendableEvent,
-  CheckFn,
   EmittableEvent,
-  EnqueueFn,
   FnBaseParams,
   InternalEPayload,
   InternalEType,
-  LimitedActionFnParams,
-  Machine,
   MContext,
-  NormalizedAction,
   NormalizedDefinition,
   NormalizedInvocation,
   NormalizedStateItemBoth,
@@ -19,30 +12,18 @@ import type {
   NStateItemDef,
   ParallelNormalizedDefinition,
   ParallelNormalizedStateItem,
-  ParamsInput,
-  ParamsInputArgsOf,
   SendableEvent,
-  SendToFn,
   ServiceFn,
   ServiceRecord,
-  SystemSendableEvent,
   TopLvStDefItem,
-  UpdateFn,
-  UpdateFnParam,
 } from '../machine/m.types'
 import { SystemEventSymbol } from '../machine/m.types'
 import { ST_DELIM } from '../shared/constants'
-import type { Placeholder, RecursiveRecord, Values } from '../shared/general.types'
-import { deepFreeze, parentPathOf, splitStPath } from '../shared/utils'
+import type { RecursiveRecord } from '../shared/general.types'
+import { parentPathOf, splitStPath } from '../shared/utils'
 import { makeRuntime } from './Runtime'
 import type { RuntimeOutbound, StateRoute } from './r.types'
-import {
-  readyToEvalGuard,
-  resolveActionElement,
-  resolveGuardElement,
-  runtimeUtils,
-  traverseStateRouteMatch,
-} from './runtime_utils'
+import { readyToEvalGuard, traverseStateRouteMatch } from './runtime_utils'
 
 type X_TransitionCandidate = {
   leaves: string[] // 遷移元パス候補(末端ステート)
@@ -255,186 +236,6 @@ function x_findDeepestTransitions(
 }
 
 // ==
-
-function o_unwrapSystemEvent<
-  E extends SendableEvent, Ex extends E | BuiltinSendableEvent
->(
-  event: SendableEvent | BuiltinSendableEvent | SystemSendableEvent<E>,
-): [Ex, E] {
-  return !(SystemEventSymbol in event && event.payload) ? [event as Ex, event as E] : [event.payload as Ex, event.triggerEvent]
-}
-
-function o_evalActionParams<C extends MContext, Ex extends SendableEvent, I>(
-  param: unknown | ((arg: FnBaseParams<C, Ex, I>[0]) => unknown),
-  context: C,
-  event: Ex,
-  input: I,
-) {
-  return typeof param !== 'function' ? param : param(runtimeUtils.makeFnBaseParam(context, event, input))
-}
-
-export function readyAction<
-  C extends MContext,
-  E extends SendableEvent,
-  I,
-  EM extends EmittableEvent,
-  G extends Record<string, Placeholder>,
-  A extends Record<string, Placeholder>,
-  S extends ServiceRecord,
-  ExRaw extends E | BuiltinSendableEvent | SystemSendableEvent<E>,
-  Ex extends E | BuiltinSendableEvent = Exclude<ExRaw, SystemSendableEvent<E>>,
->(
-  origContext: Readonly<C>,
-  rawEvent: ExRaw,
-  input: I,
-  machineGuards: Machine<C, E, I, any, any, any, any, any, any>['internal']['guards'],
-  machineActions: Machine<C, E, I, EM, any, any, any, any, any>['internal']['actions'],
-  rtOutbound: RuntimeOutbound<E, EM, S>,
-) {
-  const [event, triggerEvent] = o_unwrapSystemEvent<E, Ex>(rawEvent)
-  const { emit } = rtOutbound
-  let context = origContext
-  let updateApplications: UpdateFnParam<C>[] = []
-  let enqActions: {
-    fn: (...arg: LimitedActionFnParams<C, Ex, I, EM, E>) => unknown
-    params: any
-  }[] = []
-
-  const update: UpdateFn<C> = (updates: UpdateFnParam<C>) => {
-    if (!updates || typeof updates !== 'object') {
-      throw new Error(`RT"${rtOutbound.id}"> Invalid updates argument: ${JSON.stringify(updates)}`)
-    }
-    updateApplications.push(updates)
-  }
-
-  function applyUpdate() {
-    if (!updateApplications.length) {
-      return
-    }
-    for (const updates of updateApplications) {
-      const partial = Object.entries(updates).reduce(
-        (acc, [key, val]) => {
-          acc[key as keyof C] = typeof val === 'function' ? val() : val
-          return acc
-        },
-        {} as Partial<C>,
-      )
-      context = { ...context, ...partial }
-    }
-    context = deepFreeze(context)
-    updateApplications = []
-  }
-
-  function check<Gk extends (keyof G & string) | never>(
-    type:
-      | Gk
-      | Values<{
-        [K in keyof G & string as unknown extends G[K] ? never : K]: { [K2 in K]: ParamsInput<G[K], C, Ex, I> }
-      }>,
-    ...args: ParamsInputArgsOf<G, Gk, C, Ex, I>
-  ) {
-    const [fn, params] = resolveGuardElement<C, Ex, I>(type, machineGuards, args?.[0])
-    const fnBaseParam = runtimeUtils.makeFnBaseParam<C, Ex, I>(context, event, input)
-    return fn(fnBaseParam, typeof params !== 'function' ? params : params(fnBaseParam))
-  }
-
-  function sendTo(
-    serviceName: string,
-    ...args: [event: SendableEvent] | [subKey: string | number, event: SendableEvent]
-  ) {
-    const [subKey, sEvent] = args.length == 2 ? args : (['', args[0]] as const)
-    const childKey = subKey || typeof subKey === 'number' ? `${serviceName}:${subKey}` : serviceName
-    if (!Object.hasOwn(rtOutbound.children, childKey)) {
-      throw new Error(`RT"${rtOutbound.id}"> Cannot send event to "${childKey}": child not found.`)
-    }
-    const service = rtOutbound.children[childKey]
-    service?.send(sEvent)
-  }
-
-  let isProcessingQueue = false
-  function enqueue<Ak extends (keyof A & string) | never>(
-    type:
-      | Ak
-      | Values<{
-        [K in keyof A & string as unknown extends A[K] ? never : K]: { [K2 in K]: ParamsInput<A[K], C, Ex, I> }
-      }>
-      | ((arg: LimitedActionFnParams<C, Ex, I, EM, E>[0]) => unknown),
-    ...args: ParamsInputArgsOf<A, Ak, C, Ex, I>
-  ) {
-    if (isProcessingQueue) {
-      throw new Error(`RT"${rtOutbound.id}"> Nested enqueue operations are not supported.`)
-    }
-    const [fn, params] = resolveActionElement<C, Ex, I, EM, E>(type, machineActions, args?.[0])
-    enqActions.push({ fn, params })
-  }
-
-  let savedContext = origContext
-  let savedFnBaseParam: ReturnType<typeof runtimeUtils.makeFnBaseParam<C, Ex, I>>
-
-  return {
-    makeFnBaseParam() {
-      if (!(context === savedContext && savedFnBaseParam)) {
-        savedContext = context
-        savedFnBaseParam = runtimeUtils.makeFnBaseParam(context, event, input)
-      }
-      return savedFnBaseParam
-    },
-
-    execAction<Exx extends Eo extends undefined ? Ex : any, Eo extends SendableEvent | undefined = undefined>(
-      transitionAction: NormalizedAction<C, Ex, I, EM, E, G, A, S>,
-      eventOverride?: Eo,
-    ) {
-      const bodies = resolveActionElement<C, Ex, I, EM, E, ActionFnParams<C, Ex, I, EM, E, G, A, S>[0]>(
-        transitionAction,
-        machineActions,
-      )
-      const qEvent = !eventOverride ? event : eventOverride as Exx
-      if (bodies.length === 1) {
-        bodies[0]({
-          context,
-          c: context,
-          event: qEvent,
-          e: qEvent,
-          triggerEvent,
-          input,
-          update,
-          sendTo: sendTo as SendToFn<S>,
-          emit,
-          check: check as CheckFn<C, Ex, I, G>,
-          enqueue: enqueue as EnqueueFn<C, Ex, I, EM, E, A>,
-        })
-      } else {
-        const [fn, params] = bodies
-        fn(
-          { context, c: context, event: qEvent, e: qEvent, triggerEvent, input, update, emit },
-          o_evalActionParams(params, context, qEvent, input),
-        )
-      }
-      applyUpdate()
-    },
-
-    processQueue() {
-      // enqueue 中で enqueue したら警告する
-      isProcessingQueue = true
-      try {
-        for (const { fn, params } of enqActions) {
-          fn(
-            { context, c: context, event, e: event, triggerEvent, input, update, emit },
-            o_evalActionParams(params, context, event, input),
-          )
-          applyUpdate()
-        }
-      } finally {
-        enqActions = []
-        isProcessingQueue = false
-      }
-    },
-
-    getResult() {
-      return { context }
-    },
-  }
-}
 
 function o_readyToFindInternalEventTransition<C extends MContext, Ex extends SendableEvent, I>(
   fnBaseParam: FnBaseParams<C, Ex, I>[0],
@@ -729,8 +530,8 @@ export function launchInvocations<E extends SendableEvent, S extends ServiceReco
       enqueueEvent(
         {
           type: `invoke/:done:[${i}]` as const,
-          payload: { type: ':done:', output },
-          triggerEvent,
+          body: { type: ':done:', output },
+          trigger: triggerEvent,
           [SystemEventSymbol]: true,
         },
         { path },
@@ -739,8 +540,8 @@ export function launchInvocations<E extends SendableEvent, S extends ServiceReco
       enqueueEvent(
         {
           type: `invoke/:error:[${i}]` as const,
-          payload: { type: ':error:', error },
-          triggerEvent,
+          body: { type: ':error:', error },
+          trigger: triggerEvent,
           [SystemEventSymbol]: true,
         },
         { path },
@@ -766,8 +567,8 @@ export function launchInvocations<E extends SendableEvent, S extends ServiceReco
             enqueueEvent(
               {
                 type: `invoke/${eType}[${i}]` as const,
-                payload: emittedEvent,
-                triggerEvent,
+                body: emittedEvent,
+                trigger: triggerEvent,
                 [SystemEventSymbol]: true,
               },
               { path },
@@ -787,7 +588,7 @@ export function launchInvocations<E extends SendableEvent, S extends ServiceReco
             throw new Error(`RT"${rtOutbound.id}"> Invalid emittedEvent: ${JSON.stringify(emittedEvent)}`)
           }
           enqueueEvent(
-            { type: `invoke/${emittedEvent?.type}[${i}]` as const, payload: emittedEvent, triggerEvent, [SystemEventSymbol]: true },
+            { type: `invoke/${emittedEvent?.type}[${i}]` as const, body: emittedEvent, trigger: triggerEvent, [SystemEventSymbol]: true },
             { path },
           )
         }
@@ -893,7 +694,7 @@ export function* genChildDoneEvents<C extends MContext, Ex extends SendableEvent
     isRegionChild: boolean | undefined,
     final: boolean | ((args: FnBaseParams<C, Ex, I>[0]) => unknown),
   ][] = [],
-  fnBaseParams: FnBaseParams<C, Ex, I>[0],
+  fnBaseParams: FnBaseParams<C, any, I>[0],
   crrStates: StateRoute,
   stateCatalog: Map<string, NormalizedStateItemBoth>,
 ): Generator<[SendableEvent, InternalEPayload]> {

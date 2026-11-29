@@ -12,9 +12,9 @@ import { ST_DELIM } from '../shared/constants'
 import type { Expand } from '../shared/general.types'
 import { deepFreeze, defineFixedProperty, reportUnhandledError } from '../shared/utils'
 import { MailBox } from './MailBox'
+import { RtActionRunner } from './RtActionRunner'
 import type { Children, RuntimeOutbound, StateRoute } from './r.types'
 import { initRuntime, macrostep } from './runtime_step'
-import { readyAction } from './runtime_step.core'
 import { runtimeUtils } from './runtime_utils'
 
 export type RuntimeStatus = 'notStarted' | 'active' | 'stopped' | 'done' | 'error'
@@ -212,9 +212,9 @@ export class Runtime<M extends AnyMachine> {
     const result = (() => {
       try {
         const { guards, actions } = this.#machineInternal
-        const actionRunner = readyAction<C<M>, E<M>, I<M>, EM<M>, G<M>, A<M>, S<M>, Ex>(
+        const actionRunner = new RtActionRunner<C<M>, E<M>, I<M>, EM<M>, G<M>, A<M>, S<M>>(
+          event as E<M>,
           this.#realContext,
-          event,
           this.#input,
           guards,
           actions,
@@ -222,7 +222,7 @@ export class Runtime<M extends AnyMachine> {
         )
 
         return macrostep(
-          event.type,
+          event,
           internalEPayload,
           this.#crrStates,
           actionRunner,
