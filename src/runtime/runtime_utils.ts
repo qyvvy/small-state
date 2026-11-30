@@ -9,6 +9,7 @@ import type {
   ParamsInput,
   SendableEvent,
 } from '../machine/m.types'
+import { ST_DELIM } from '../shared/constants'
 import type { AnyFn } from '../shared/general.types'
 import { isPlainObject } from '../shared/utils'
 import type { StateRoute } from './r.types'
@@ -158,4 +159,25 @@ export function traverseStateRouteMatch(
     routeIdx = -1
   }
   return { isExhausted: true, endIdx: i, remaining: [focusedRoute, routeIdx] }
+}
+
+
+export function intoStateList(stateRoute: StateRoute, idx: number = 0, parent: string = '') {
+  if (idx >= stateRoute.length) return [parent]
+  const el = stateRoute[idx]!
+  if (typeof el === 'string') {
+    return intoStateList(stateRoute, idx + 1, `${parent}${ST_DELIM}${el}`)
+  }
+  const { parallel, regions } = el
+  const ret: string[] = []
+  for (const key in regions) {
+    ret.push(...intoStateList(regions[key]!, 0, `${parent}${ST_DELIM}${parallel}${ST_DELIM}${key}`))
+  }
+  return ret
+}
+
+// Reports an uncaught error after all currently executing microtasks have completed.
+// Includes errors outside the scope of 'small-state', including those caused by 'small-state' itself.
+export function reportUnhandledError(err: unknown) {
+  setTimeout(() => { throw err })
 }

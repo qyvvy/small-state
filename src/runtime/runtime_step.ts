@@ -28,6 +28,7 @@ import {
   stopInvocations,
   updateStateRouteForEntry,
 } from './runtime_step.core'
+import { intoStateList } from './runtime_utils'
 
 function execTExecActions(
   tExecs: TransitionExec[],
@@ -231,7 +232,7 @@ function runExitAndEntryThenAlways<
       )
     hasTransitioned ||= tmp
     if (++i > MICROSTEP_LOOP_LIMIT) {
-      throw new Error(`RT"${rtOutbound.id}"> Maximum number of microsteps exceeded.`)
+      throw new Error(`RT"${rtOutbound.id}"> The ':always:' loop has exceeded the maximum number of microsteps. For an ':always:' transition, you must either specify a guard condition or define a target state.\n  in states: ${JSON.stringify(intoStateList(crrStates))}`)
     }
   }
   return [hasTransitioned, doneEvent] as const

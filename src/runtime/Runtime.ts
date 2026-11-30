@@ -8,14 +8,13 @@ import type {
   SendFnEvent,
   SystemSendableEvent,
 } from '../machine/m.types'
-import { ST_DELIM } from '../shared/constants'
 import type { Expand } from '../shared/general.types'
-import { deepFreeze, defineFixedProperty, reportUnhandledError } from '../shared/utils'
+import { deepFreeze, defineFixedProperty } from '../shared/utils'
 import { MailBox } from './MailBox'
 import { RtActionRunner } from './RtActionRunner'
 import type { Children, RuntimeOutbound, StateRoute } from './r.types'
 import { initRuntime, macrostep } from './runtime_step'
-import { runtimeUtils } from './runtime_utils'
+import { intoStateList, reportUnhandledError, runtimeUtils } from './runtime_utils'
 
 export type RuntimeStatus = 'notStarted' | 'active' | 'stopped' | 'done' | 'error'
 
@@ -273,7 +272,7 @@ export class Runtime<M extends AnyMachine> {
     const oldSnapshot = this.#snapshot
 
     const crrStates = this.#crrStates
-    const states = !hasTransitioned ? oldSnapshot.states : !crrStates.length ? [] : makeStateList(this.#crrStates)
+    const states = !hasTransitioned ? oldSnapshot.states : !crrStates.length ? [] : intoStateList(this.#crrStates)
     let { context } = oldSnapshot
     const contextUpdated = newRealContext !== this.#realContext
     if (contextUpdated) {
@@ -364,18 +363,4 @@ export class Runtime<M extends AnyMachine> {
       reportUnhandledError(err)
     }
   }
-}
-
-function makeStateList(stateRoute: StateRoute, idx: number = 0, parent: string = '') {
-  if (idx >= stateRoute.length) return [parent]
-  const el = stateRoute[idx]!
-  if (typeof el === 'string') {
-    return makeStateList(stateRoute, idx + 1, `${parent}${ST_DELIM}${el}`)
-  }
-  const { parallel, regions } = el
-  const ret: string[] = []
-  for (const key in regions) {
-    ret.push(...makeStateList(regions[key]!, 0, `${parent}${ST_DELIM}${parallel}${ST_DELIM}${key}`))
-  }
-  return ret
 }
