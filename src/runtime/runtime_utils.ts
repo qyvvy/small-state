@@ -9,30 +9,30 @@ import type {
   ParamsInput,
   SendableEvent,
 } from '../machine/m.types'
+import { ST_DELIM } from '../shared/constants'
 import type { AnyFn } from '../shared/general.types'
 import { isPlainObject } from '../shared/utils'
 import type { StateRoute } from './r.types'
 
 type MachineGuardFn<C extends MContext, E extends SendableEvent, I> = (...args: FnBaseParams<C, E, I>) => boolean
 
-type MachineActionFn<C extends MContext, Ex extends SendableEvent, I, EM extends EmittableEvent, Eg extends SendableEvent> = (
-  ...args: LimitedActionFnParams<C, Ex, I, EM, Eg>
+type MachineActionFn<C extends MContext, Ex extends SendableEvent, I, EM extends EmittableEvent> = (
+  ...args: LimitedActionFnParams<C, Ex, I, EM>
 ) => unknown
 
 function x_resolveActionElement<
-  TMachineFn extends MachineGuardFn<C, Ex, I> | MachineActionFn<C, Ex, I, EM, Eg>,
+  TImplementFn extends MachineGuardFn<C, Ex, I> | MachineActionFn<C, Ex, I, EM>,
   C extends MContext,
   Ex extends SendableEvent | BuiltinSendableEvent,
   I,
   EM extends EmittableEvent = EmittableEvent,
-  Eg extends SendableEvent = Ex,
-  TTypeArg = Parameters<TMachineFn>[0],
+  TTypeArg = Parameters<TImplementFn>[0],
 >(
   kind: string,
-  type: string | ((arg: TTypeArg) => ReturnType<TMachineFn>) | Record<string, ParamsInput<unknown, C, Ex, I>>,
-  implRecord: Record<string, TMachineFn>,
+  type: string | ((arg: TTypeArg) => ReturnType<TImplementFn>) | Record<string, ParamsInput<unknown, C, Ex, I>>,
+  implRecord: Record<string, TImplementFn>,
   keyParams: unknown = undefined,
-): [fn: (arg: TTypeArg) => ReturnType<TMachineFn>] | [fn: TMachineFn, params: undefined | unknown | AnyFn] {
+): [fn: (arg: TTypeArg) => ReturnType<TImplementFn>] | [fn: TImplementFn, params: undefined | unknown | AnyFn] {
   switch (typeof type) {
     case 'function':
       return [type]
@@ -67,16 +67,16 @@ export function resolveGuardElement<
   C extends MContext,
   Ex extends SendableEvent | BuiltinSendableEvent,
   I,
-  TMachineFn extends MachineGuardFn<C, Ex, I> = MachineGuardFn<C, Ex, I>,
+  TImplementFn extends MachineGuardFn<C, Ex, I> = MachineGuardFn<C, Ex, I>,
 >(
   type:
     | string
-    | ((arg: Parameters<TMachineFn>[0]) => ReturnType<TMachineFn>)
+    | ((arg: Parameters<TImplementFn>[0]) => ReturnType<TImplementFn>)
     | Record<string, ParamsInput<unknown, C, Ex, I>>,
-  machineGuards: Record<string, TMachineFn>,
+  machineGuards: Record<string, TImplementFn>,
   keyParams: unknown = undefined,
 ) {
-  return x_resolveActionElement<TMachineFn, C, Ex, I>('Guard', type, machineGuards, keyParams)
+  return x_resolveActionElement<TImplementFn, C, Ex, I>('Guard', type, machineGuards, keyParams)
 }
 
 /**
@@ -90,15 +90,17 @@ export function resolveActionElement<
   Ex extends SendableEvent | BuiltinSendableEvent,
   I,
   EM extends EmittableEvent,
-  Eg extends SendableEvent | BuiltinSendableEvent,
-  TTypeArg = LimitedActionFnParams<C, Ex, I, EM, Eg>[0],
-  TMachineFn extends MachineActionFn<C, Ex, I, EM, Eg> = MachineActionFn<C, Ex, I, EM, Eg>,
+  TTypeArg = LimitedActionFnParams<C, Ex, I, EM>[0],
+  TImplementFn extends MachineActionFn<C, Ex, I, EM> = MachineActionFn<C, Ex, I, EM>,
 >(
-  type: string | ((arg: TTypeArg) => ReturnType<TMachineFn>) | Record<string, ParamsInput<unknown, C, Ex, I>>,
-  machineActions: Record<string, TMachineFn>,
+  type:
+    | string
+    | ((arg: TTypeArg) => ReturnType<TImplementFn>)
+    | Record<string, ParamsInput<unknown, C, Ex, I>>,
+  machineActions: Record<string, TImplementFn>,
   keyParams: unknown = undefined,
 ) {
-  return x_resolveActionElement<TMachineFn, C, Ex, I, EM, Eg, TTypeArg>('Action', type, machineActions, keyParams)
+  return x_resolveActionElement<TImplementFn, C, Ex, I, EM, TTypeArg>('Action', type, machineActions, keyParams)
 }
 
 export const runtimeUtils = {
@@ -157,4 +159,25 @@ export function traverseStateRouteMatch(
     routeIdx = -1
   }
   return { isExhausted: true, endIdx: i, remaining: [focusedRoute, routeIdx] }
+}
+
+
+export function intoStateList(stateRoute: StateRoute, idx: number = 0, parent: string = '') {
+  if (idx >= stateRoute.length) return [parent]
+  const el = stateRoute[idx]!
+  if (typeof el === 'string') {
+    return intoStateList(stateRoute, idx + 1, `${parent}${ST_DELIM}${el}`)
+  }
+  const { parallel, regions } = el
+  const ret: string[] = []
+  for (const key in regions) {
+    ret.push(...intoStateList(regions[key]!, 0, `${parent}${ST_DELIM}${parallel}${ST_DELIM}${key}`))
+  }
+  return ret
+}
+
+// Reports an uncaught error after all currently executing microtasks have completed.
+// Includes errors outside the scope of 'small-state', including those caused by 'small-state' itself.
+export function reportUnhandledError(err: unknown) {
+  setTimeout(() => { throw err })
 }

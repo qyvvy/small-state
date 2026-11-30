@@ -1,5 +1,6 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, jest, mock, test } from 'bun:test'
 import { makeMachine } from '../../../machine/machine'
+import { waitFor } from '../../../tools/waitFor'
 import { makeRuntime } from '../../Runtime'
 
 describe('rt_main/basic', () => {
@@ -172,16 +173,19 @@ describe('rt_main/basic', () => {
   })
 
   describe('停止したマシンは動かせない確認', () => {
-    const machine = makeMachine({
-      name: 'counter',
-      initContext: () => ({ count: 0 })
-    }, ({ on }) => ({
-      active: [
-        on('inc', { actions: ({ update, c }) => update({ count: c.count + 1 }) }),
-        on('finish', { to: 'done' }),
-      ],
-      done: null,
-    }))
+    const machine = makeMachine(
+      {
+        name: 'counter',
+        initContext: () => ({ count: 0 }),
+      },
+      ({ on }) => ({
+        active: [
+          on('inc', { actions: ({ update, c }) => update({ count: c.count + 1 }) }),
+          on('finish', { to: 'done' }),
+        ],
+        done: null,
+      }),
+    )
 
     test('0:start 前に send しても何も起こらない', async () => {
       const rt = makeRuntime(machine)
@@ -232,7 +236,6 @@ describe('rt_main/basic', () => {
       rt.start()
       expect(rt.runtimeStatus).toBe('done')
     })
-
   })
 
   describe('guard と actins の確認', () => {
@@ -445,10 +448,7 @@ describe('rt_main/basic', () => {
           }),
           exitHook(({ c, update }) => update({ trace: [...c.trace, 'processing.exit'] })),
         ],
-        completed: [
-          { final: true },
-          entryHook(({ c, update }) => update({ trace: [...c.trace, 'completed.entry'] })),
-        ],
+        completed: [{ final: true }, entryHook(({ c, update }) => update({ trace: [...c.trace, 'completed.entry'] }))],
       }),
     )
 
@@ -476,4 +476,56 @@ describe('rt_main/basic', () => {
     })
   })
 
+  describe('event arguments', () => {
+    const g1 = jest.fn((x: any) => true)
+    const g2 = jest.fn((x: any) => true)
+    const g3 = jest.fn((x: any) => true)
+    const g4 = jest.fn((x: any) => true)
+    const fn1 = jest.fn()
+    const fn2 = jest.fn()
+    const fn3 = jest.fn()
+    const fn4 = jest.fn()
+    const final1 = jest.fn((x: any) => 'FINAL1')
+    const final2 = jest.fn((x: any) => 'FINAL2')
+    beforeEach(() => {
+      jest.clearAllMocks()
+    })
+
+    const machine = makeMachine({
+    }, ({ on, invoke, subStates }) => ({
+      state1: [invoke(() => 123, on(':done:', { to: 'state2', guard: g1, actions: fn1 }))],
+      state2: [on(':always:', { actions: fn2, guard: g2, to: 'state3' })],
+      state3: [
+        subStates({
+          sub1: [on('go', { to: 'sub2', guard: g3, actions: fn3 })],
+          sub2: [{ final: final1 }],
+        }),
+        on(':childDone:', { to: 'state4', guard: g4, actions: fn4 })
+      ],
+      state4: [{ final: final2 }]
+    }))
+
+    test('0:ビルトインイベントの際だけ一時的にビルトインイベントが使われ、それを抜けると再びトリガーイベントが与えられる', async () => {
+      const rt = makeRuntime(machine).start()
+      await waitFor(rt, (ss) => ss.stateValue === '/state3/sub1')
+      expect(g1.mock.calls[0]?.[0]?.event).toEqual({ type: ':done:', output: 123 })
+      expect(fn1.mock.calls[0]?.[0].event).toEqual({ type: ':done:', output: 123 })
+
+      expect(g2.mock.calls[0]?.[0]?.event).toEqual({ type: ':init:' })
+      expect(fn2.mock.calls[0]?.[0].event).toEqual({ type: ':init:' })
+
+      rt.send({ type: 'go' })
+      expect(rt.runtimeStatus).toEqual('done')
+
+      expect(g3.mock.calls[0]?.[0]?.event).toEqual({ type: 'go' })
+      expect(fn3.mock.calls[0]?.[0].event).toEqual({ type: 'go' })
+
+      expect(final1.mock.calls[0]?.[0].event).toEqual({ type: 'go' })
+
+      expect(g4.mock.calls[0]?.[0]?.event).toEqual({ type: ':childDone:', output: 'FINAL1' })
+      expect(fn4.mock.calls[0]?.[0].event).toEqual({ type: ':childDone:', output: 'FINAL1' })
+
+      expect(final2.mock.calls[0]?.[0].event).toEqual({ type: 'go' })
+    })
+  })
 })

@@ -19,8 +19,8 @@ export type SystemSendableEvent<Eg extends SendableEvent> =
   | {
     type: `invoke/${string}[${number}]`
     [SystemEventSymbol]: true
-    payload: { type: string;[key: string]: any }
-    triggerEvent: Eg
+    body: SendableEvent | DoneEBody<any> | ErrorEBody
+    trigger: Eg
   }
   | { type: `system/${string}` }
 export type InternalEType = BuiltinEType | SystemSendableEvent<any>['type']
@@ -48,18 +48,16 @@ export type ActionFnParams<
   Ex extends SendableEvent,
   I,
   EM extends EmittableEvent,
-  Eg extends SendableEvent,
   G extends Record<string, Placeholder>,
   A extends Record<string, Placeholder>,
   S extends ServiceRecord
 > = FnBaseParams<C, Ex, I,
   {
     check: CheckFn<C, Ex, I, G>
-    enqueue: EnqueueFn<C, Ex, I, EM, Eg, A>
+    enqueue: EnqueueFn<C, Ex, I, EM, A>
     update: UpdateFn<C>
     emit: EmitFn<EM>
     sendTo: SendToFn<S>
-    triggerEvent: Eg
   }
 >
 export type LimitedActionFnParams<
@@ -67,12 +65,10 @@ export type LimitedActionFnParams<
   Ex extends SendableEvent,
   I,
   EM extends EmittableEvent,
-  Eg extends SendableEvent,
   Prm = any
 > = FnBaseParams<C, Ex, I, {
   update: UpdateFn<C>,
   emit: EmitFn<EM>
-  triggerEvent: Eg
   // TODO: sendTo を追加できるか検討。S を持ってくるのが難しいから保留してるような気がする。
 }, Prm>
 
@@ -95,11 +91,11 @@ export type CheckFn<
  * enqueue(fn: (arg: FnBaseParams & {update: UpdateFn, emit: EmitFn}) => void): void
  */
 export type EnqueueFn<
-  C extends MContext, Ex extends SendableEvent, I, EM extends EmittableEvent, Eg extends SendableEvent, A extends Record<string, Placeholder>
+  C extends MContext, Ex extends SendableEvent, I, EM extends EmittableEvent, A extends Record<string, Placeholder>
 > = {
   (type: Values<{ [K in keyof A & string as unknown extends A[K] ? never : K]: { [K2 in K]: ParamsInput<A[K], C, Ex, I> } }>): void
   <Ak extends keyof A & string | never>(type: Ak, ...args: ParamsInputArgsOf<A, Ak, C, Ex, I>): void
-  (fn: (arg: LimitedActionFnParams<C, Ex, I, EM, Eg>[0]) => void): void
+  (fn: (arg: LimitedActionFnParams<C, Ex, I, EM>[0]) => void): void
 }
 
 // TODO: もし Cが narrow されるのなら Duplicate する
@@ -138,12 +134,12 @@ export type ListenFn<E extends SendableEvent> = (listener: (event: E) => void) =
 type X_NormalizedGuard<C extends MContext = any, Ex extends SendableEvent = any, I = any> =
   ((arg: FnBaseParams<C, Ex, I>[0]) => boolean) | string | Record<string, ParamsInput<unknown, C, Ex, I>>
 export type NormalizedAction<
-  C extends MContext = any, Ex extends SendableEvent = any, I = any, EM extends EmittableEvent = any, Eg extends SendableEvent = any,
+  C extends MContext = any, Ex extends SendableEvent = any, I = any, EM extends EmittableEvent = any,
   G extends Record<string, Placeholder> = any,
   A extends Record<string, Placeholder> = any,
   S extends ServiceRecord = ServiceRecord
 > =
-  ((arg: ActionFnParams<C, Ex, I, EM, Eg, G, A, S>[0]) => unknown) | string | Record<string, ParamsInput<unknown, C, Ex, I>>
+  ((arg: ActionFnParams<C, Ex, I, EM, G, A, S>[0]) => unknown) | string | Record<string, ParamsInput<unknown, C, Ex, I>>
 export type NormalizedTransition = {
   to?: StateName
   fullTo?: string
