@@ -19,7 +19,11 @@ describe('rt_main/parallel', () => {
         initContext: () => ({ trace: [] }),
       },
       ({ on, entryHook, exitHook, parallel }) => ({
-        idle: [entryHook(log('idle:entry')), exitHook(log('idle:exit')), on('start', { to: 'working' })],
+        idle: [
+          entryHook(log('idle:entry')),
+          exitHook(log('idle:exit')),
+          on('start', { to: 'working' })
+        ],
         working: [
           entryHook(log('working:entry')),
           exitHook(log('working:exit')),

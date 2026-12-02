@@ -3,7 +3,7 @@ import { makeMachine } from '../../../machine/machine'
 import { waitFor } from '../../../tools/waitFor'
 import { makeRuntime } from '../../Runtime'
 
-describe('rt_main/basic', () => {
+describe('rt_main_basic', () => {
   describe('単純な遷移の確認', () => {
     const stoplightMachine = makeMachine(
       {
