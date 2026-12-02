@@ -617,15 +617,15 @@ function o_normalizeStates<const D extends Record<string, StateDefinition<any, a
       if (stKey.includes(ST_DELIM)) {
         throw new Error(`makeMachine: State names cannot contain the character "${ST_DELIM}": "${stKey}"`)
       } else if (Array.isArray(stDefs) || stDefs == null) {
-        try {
-          const items = ark_stdef.StateDefinition.assert(stDefs)
-          const { def, sub } = x_parseStDefItems(items, stKey)
-          acc[stKey] = { def, sub } as any
-        } catch (err) {
-          if (err instanceof Error) {
-            throw new Error(`makeMachine:(at state "${stKey}") ${err.name}: ${err.message}`)
+        const items = (() => {
+          try {
+            return ark_stdef.StateDefinition.assert(stDefs)
+          } catch (err) {
+            throw new Error(`makeMachine:(at state "${stKey}") ${String(err)}`)
           }
-        }
+        })()
+        const { def, sub } = x_parseStDefItems(items, stKey)
+        acc[stKey] = { def, sub } as any
       } else {
         throw new Error(
           `makeMachine: Invalid state definition for state "${String(stKey)}". Expected an array but got ${typeof stDefs}.`,
