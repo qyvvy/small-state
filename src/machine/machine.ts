@@ -280,6 +280,7 @@ function parallel<
   ] as const // StateDefinition
 }
 
+
 type InvokeSrcExpr<TInput> = ServiceFn<TInput> | Machine<any, any, TInput, any, any, any, any, any, any>
 
 type InvokeConfig<

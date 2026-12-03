@@ -101,31 +101,36 @@ describe('rt_main_invoke', () => {
   })
 
   test('2: :error: が未定義のときでも subscribe で捕捉できる', async () => {
-    const machine = makeMachine(
-      {
-        initContext: () => ({ error: null as unknown }),
-      },
-      ({ invoke, on }) => ({
-        loading: [
-          invoke(
-            async () => {
-              throw Error('this is error.')
-            },
-            on(':done:', { to: 'success' }),
-          ),
-        ],
-        success: null,
-        failure: null,
-      }),
-    )
-    const rt = makeRuntime(machine)
-    const errSpy = jest.fn((e) => {
-      expect(e.message).toBe('this is error.')
-    })
-    rt.subscribe(undefined, errSpy)
-    rt.start()
-    await flush()
-    expect(errSpy).toHaveBeenCalled()
+    const spy = jest.spyOn(console, 'error').mockImplementation(() => { })
+    try {
+      const machine = makeMachine(
+        {
+          initContext: () => ({ error: null as unknown }),
+        },
+        ({ invoke, on }) => ({
+          loading: [
+            invoke(
+              async () => {
+                throw Error('this is error.')
+              },
+              on(':done:', { to: 'success' }),
+            ),
+          ],
+          success: null,
+          failure: null,
+        }),
+      )
+      const rt = makeRuntime(machine)
+      const errSpy = jest.fn((e) => {
+        expect(e.message).toBe('this is error.')
+      })
+      rt.subscribe(undefined, errSpy)
+      rt.start()
+      await flush()
+      expect(errSpy).toHaveBeenCalled()
+    } finally {
+      spy.mockRestore()
+    }
   })
 
   test('2: :error: が定義済みのとき subscribe にエラーは流れない', async () => {

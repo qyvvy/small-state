@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, jest, mock, test } from 'bun:test'
-import type { NormalizedDefinition, NormalizedStateItemBoth, ServiceRecord, TopLvStDefItem } from '../../machine/m.types'
+import type { NormalizedDefinition, NormalizedStateItemBoth, NStateItemDef, ServiceRecord, TopLvStDefItem } from '../../machine/m.types'
 import type { StateRoute } from '../r.types'
 import {
   __test__,
@@ -11,7 +11,7 @@ import { runtimeUtils } from '../runtime_utils'
 
 const { x_removeConflictedTransitions, x_findDeepestTransitions, o_deriveLowestCommonAncestor } = __test__
 
-const DFL_NST_ITEM_DEF = {
+const DFL_NST_ITEM_DEF: NStateItemDef<string> = {
   pPath: '',
   final: false,
   //tags: new Set<string>(),
@@ -466,7 +466,7 @@ describe('runtime_step.core', () => {
       return tIndex != -1 ? { tIndex, transition: transitions[tIndex]! } : undefined
     }
 
-    const DFL_STATE_ITEM_DEF = {
+    const DFL_STATE_ITEM_DEF: NStateItemDef<string> = {
       pPath: '',
       final: false,
       entryHooks: null,

@@ -17,7 +17,7 @@ export type ErrorEBody = { type: ':error:', error: unknown }
 export const SystemEventSymbol: unique symbol = Symbol('SystemEvent')
 export type SystemSendableEvent<Eg extends SendableEvent> =
   | {
-    type: `invoke/${string}[${number}]`
+    type: `invoke/${string}[${number}]` // :done: :error: だけでなく子が emit したイベントも含む
     [SystemEventSymbol]: true
     body: SendableEvent | DoneEBody<any> | ErrorEBody
     trigger: Eg
@@ -156,7 +156,7 @@ export type NormalizedInvocation = {
   mainKey: string
   subKey?: string | number
   input?: AnyFn
-  emittableETypesToListen: string[]
+  emittableETypesToListen: string[] // 子から emit されるイベント
   src: NormalizedSrc
 }
 
