@@ -74,7 +74,12 @@ export function initRuntime<
   const { initial } = definition
 
   const actionRunner = new RtActionRunner<C, E, I, EM, G, A, S>(
-    { type: ':init:' } as E, realContext, input, guards, actions, rtOutbound,
+    { type: ':init:' } as E,
+    realContext,
+    input,
+    guards,
+    actions,
+    rtOutbound,
   )
 
   const tExecs: TransitionExec[] = [
@@ -185,9 +190,10 @@ function runMicrosteps<
     execTExecActions(internalTExecs, actionRunner)
     actionRunner.updateEvent(savedEvent as E)
 
-      ;[hasTransitioned, doneEvent] =
-        runExitAndEntryThenAlways(internalTExecs, crrStates, actionRunner, machineInternal, rtOutbound, internalQueue) ||
-        hasTransitioned
+    let tmp: boolean
+      ;[tmp, doneEvent] =
+        runExitAndEntryThenAlways(internalTExecs, crrStates, actionRunner, machineInternal, rtOutbound, internalQueue)
+    hasTransitioned ||= tmp
   }
 
   return [hasTransitioned, doneEvent] as const
@@ -232,7 +238,9 @@ function runExitAndEntryThenAlways<
       )
     hasTransitioned ||= tmp
     if (++i > MICROSTEP_LOOP_LIMIT) {
-      throw new Error(`RT"${rtOutbound.id}"> The ':always:' loop has exceeded the maximum number of microsteps. For an ':always:' transition, you must either specify a guard condition or define a target state.\n  in states: ${JSON.stringify(intoStateList(crrStates))}`)
+      throw new Error(
+        `RT"${rtOutbound.id}"> The ':always:' loop has exceeded the maximum number of microsteps. For an ':always:' transition, you must specify either a guard condition or a next state.\n  in states: ${JSON.stringify(intoStateList(crrStates))}`,
+      )
     }
   }
   return [hasTransitioned, doneEvent] as const
@@ -258,6 +266,7 @@ function exitAndEntry<
 ): [TransitionExec[], hasTransitioned: boolean, doneEvent: DoneEBody<unknown> | undefined] {
   let doneEvent: DoneEBody<unknown> | undefined
 
+  // Exit:
   for (const { lca, transition } of tExecs) {
     if (lca === undefined) {
       continue
@@ -294,13 +303,15 @@ function exitAndEntry<
   const { makeFnBaseParam } = actionRunner
   const stChangingTExecs = tExecs.filter(({ transition: { fullTo } }) => fullTo) as Required<TransitionExec>[]
 
-  // NOTE: updateStateTreeForEntry は stChangingTExecs が空でも末端リーフ追加して遷移先とするので遷移先がなければ明示的にスキップする必要がある
+  // Entry:
+  // NOTE: updateStateRouteForEntry は stChangingTExecs が空でも末端リーフ追加して遷移先とするので遷移先がなければ明示的にスキップする必要がある
   if (stChangingTExecs.length) {
     const accReachedFinal: [
       pPath: string,
       isRegionChild: boolean | undefined,
       final: boolean | ((args: FnBaseParams<C, Ex, I>[0]) => unknown),
     ][] = []
+
     const fullToSplittees = stChangingTExecs.map(({ transition }) => splitStPath(transition.fullTo!))
     const enteredStItemDefs = updateStateRouteForEntry(fullToSplittees, crrStates, definition)
     let i = 0,

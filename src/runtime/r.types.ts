@@ -8,7 +8,7 @@ import type {
   SystemSendableEvent,
 } from '../machine/m.types'
 import type { AnyFn } from '../shared/general.types'
-import type { Runtime, Snapshot } from './Runtime'
+import type { Runtime } from './Runtime'
 
 export type StateRoute = Array<string | { parallel: string; regions: { [key: string]: StateRoute }; output?: unknown }>
 

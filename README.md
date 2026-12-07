@@ -379,8 +379,9 @@ Since `loggedIn` is defined as `null`, it acts as a final state. The machine sto
 
 ### Reserved Event Types
 
-Event types surrounded by colons (e.g., `':fooBar:'`) are reserved for internal system use.
-Beyond event types, any names bracketed by colons might also be reserved by the system in future releases.
+Event types enclosed with `:` at the beginning and end, such as `':fooBar:'`, may be used by the system.
+While handling these special event types, functions receive a dedicated event object, whereas once processing exits them, the event that triggered the transition is passed again.
+
 The following event names are currently reserved:
 
 - Inside standard states
@@ -448,7 +449,8 @@ The following helper functions are provided in `tools`:
   - Defines action handling in response to received `SendableEvent`s when in this state. If an array of `Exec` objects is provided, only the action matching the first satisfied `guard` executes.
   - `eventType: string`
     - Defines actions triggered when this event is sent. Built-in special event types include `':always:'` and `':childDone:'`.
-        - `':always:'` - Fires continuously whenever an execution loop completes (e.g., right after entering a state or updating context). Note: Ensure a `guard` or a `to` transition is specified to prevent infinite execution loops.
+      - While handling these special event types, functions receive a dedicated event object, whereas once processing exits them, the event that triggered the transition is passed again.
+      - `':always:'` - Executed immediately after one processing loop finishes, such as right after transitioning into the state or updating the context. Be careful: unless you add a condition with a `guard` or ensure the state is exited with `to`, it will run indefinitely.
       - `':childDone:'` - Fires when child `subState`s or `parallel` states under this state reach a final state. Formatted as an event of type `{type: ':childDone:', output: unknown}`, where `output` contains values emitted by child final states.
   - `Exec` - Configuration object containing the following properties:
     - `guard?: OneOrMany<string | (args: CommonArgs)=>boolean>`
@@ -482,11 +484,12 @@ The following helper functions are provided in `tools`:
     - If final states inside regions return values, the `output` object of `':childDone:'` will contain Region names as keys and returned final values as dictionary entries. Unreturned region final values are omitted.
   - NOTE: The `parallel` API structure may change in future releases.
 - `invoke(service, config?, ...events)`
-  - Spawns services (functions or machines) provided by `service` upon entering the state.
-    - Multiple `invoke` declarations can be attached to a single state.
-  - Built-in event hooks `':done:'` and `':error:'` are provided. Subscribing via `on(':done:', ...)` or `on(':error:', ...)` inside `...events` allows handling success or error completion.
-  - Invoked services are automatically canceled/stopped upon exiting the state. In this case, `':done:'` events do not fire.
-  - If multiple invoked services attempt to trigger parent transitions simultaneously, race conditions resolve by handling only the earliest processed event.
+  - When entering the state, if the state is not final, starts the function or machine specified in the `service` argument.
+    - If `final` is set on the state, `invoke` is ignored.
+    - Multiple `invoke` calls can be specified for a single state.
+  - `':done:'` and `':error:'` events are provided. Specifying them in the `events` argument in the form `on(':done:', ...)` or `on(':error:', ...)` lets you run handlers when the service finishes normally or exits with an error.
+  - An invoked service is stopped when exiting that state. In that case, the `':done:'` event does not fire.
+  - If multiple invoked services trigger parent transition events at the same time, they contend and only the event processed first is handled.
   - Argument `service`
     - Accepts direct machine references, inline functions, or service name strings registered in `MachineConfig.services`.
     - Defining parameter-accepting functions as raw inline literals can break TypeScript inference; wrap inline service declarations with `defServiceFn` while explicitly typing parameters.

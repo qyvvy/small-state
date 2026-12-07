@@ -127,7 +127,12 @@ export function readyToEvalGuard<C extends MContext, Ex extends SendableEvent, I
 export function traverseStateRouteMatch(
   stateRoute: StateRoute,
   stPathSplitted: string[],
-): { isExhausted: boolean; endIdx: number; remaining?: [StateRoute, startIdx: number, asRootpath?: boolean] } {
+): {
+  isExhausted: boolean; // stPathSplitted の全要素を辿りきったかどうか
+  endIdx: number;
+  remaining?: [StateRoute, startIdx: number, asRootpath?: boolean]
+  // asRootpath: remaining は parallel であり、その parent を rootPath として扱う。
+} {
   let focusedRoute = stateRoute
   let routeIdx = 0
   const len = stPathSplitted.length
@@ -156,7 +161,7 @@ export function traverseStateRouteMatch(
       return { isExhausted: false, endIdx: i }
     }
     focusedRoute = regionRoute
-    routeIdx = -1
+    routeIdx = -1 // Starts at -1 so the first iteration sets it to 0.
   }
   return { isExhausted: true, endIdx: i, remaining: [focusedRoute, routeIdx] }
 }

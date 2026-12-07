@@ -341,7 +341,10 @@ function* o_genExitPaths(
   }
 }
 
-export function* genExitPathsAndDeleteFromCrrStates(crrStates: StateRoute, lca: string, fullTo: string = ':DUMMY:') {
+// lca 以下から脱出する。lca 以下にあるパスを深いところから順に yield する。stateRoute を更新する。
+export function* genExitPathsAndDeleteFromCrrStates(
+  crrStates: StateRoute, lca: string, fullTo: string = ':DUMMY:'
+) {
   const { remaining, isExhausted } = traverseStateRouteMatch(crrStates, splitStPath(lca))
   if (!isExhausted) {
     throw new Error(`During transition to "${fullTo}", state "${lca}" is not found in ${JSON.stringify(crrStates)}`)
@@ -389,12 +392,14 @@ function oo_addParallelToDestTree(
   }
 }
 
+type O_RouteConfig =
+  | { isRegions: false; route: StateRoute; isRegionChild: boolean }
+  | { isRegions: true; regions: Record<string, StateRoute> }
+
 function* o_genStateEntryData(
   transitionDest: RecursiveRecord,
-  target:
-    | { isRegions: false; route: StateRoute; isRegionChild: boolean }
-    | { isRegions: true; regions: Record<string, StateRoute> },
-  rIdx: number,
+  routeConfig: O_RouteConfig,
+  R_IDX: number, // route 末に達していたら -1 (route に transitionDest の要素を追加するモード)
   stateDefinition: NormalizedDefinition | ParallelNormalizedDefinition,
 ): Generator<[stateItem: NStateItemDef<string>, StateEntryAdditionalData]> {
   const { stateOf } = stateDefinition
@@ -407,17 +412,19 @@ function* o_genStateEntryData(
     const { def, sub } = stDef
     const isParallel = sub?.dType === 'regions'
     const childTree = transitionDest[dKey]!
-    if (rIdx >= 0) {
+
+    // route が transitionDest と一致するところまで transitionDest (childTree) を掘る。
+    if (R_IDX >= 0) {
       if (isParallel) {
-        const { route } = target as Extract<Parameters<typeof o_genStateEntryData>[1], { isRegions: false }>
-        const el = route[rIdx]
+        const { route } = routeConfig as Extract<O_RouteConfig, { isRegions: false }>
+        const el = route[R_IDX]
         if (typeof el === 'object' && 'parallel' in el && el.parallel === dKey) {
           oo_addParallelToDestTree(childTree, sub.stateOf, el.regions)
-          yield* o_genStateEntryData(childTree, { isRegions: true, regions: el.regions }, rIdx, sub)
+          yield* o_genStateEntryData(childTree, { isRegions: true, regions: el.regions }, R_IDX, sub)
           continue
         }
-      } else if (target.isRegions) {
-        const { regions } = target
+      } else if (routeConfig.isRegions) {
+        const { regions } = routeConfig
         if (dKey in regions) {
           if (sub) {
             yield* o_genStateEntryData(
@@ -430,21 +437,22 @@ function* o_genStateEntryData(
           continue
         }
       } else {
-        const { route } = target
-        const el = route[rIdx]
-        if (el?.valueOf() === dKey) {
+        const { route } = routeConfig
+        const el = route[R_IDX]
+        if (el == dKey) {
           if (sub) {
-            yield* o_genStateEntryData(childTree, { isRegions: false, route, isRegionChild: false }, rIdx + 1, sub)
+            yield* o_genStateEntryData(childTree, { isRegions: false, route, isRegionChild: false }, R_IDX + 1, sub)
           }
           continue
         }
       }
     }
 
+    // route 外。route に新ステートを追加
     if (isParallel) {
       const regions = Object.create(null)
       const el = { parallel: dKey, regions }
-      const { route, isRegionChild } = target as Extract<
+      const { route, isRegionChild } = routeConfig as Extract<
         Parameters<typeof o_genStateEntryData>[1],
         { isRegions: false }
       >
@@ -452,15 +460,15 @@ function* o_genStateEntryData(
       yield [def, { stateName: dKey, isRegionChild }]
       oo_addParallelToDestTree(childTree, sub.stateOf)
       yield* o_genStateEntryData(childTree, { isRegions: true, regions }, -1, sub)
-    } else if (target.isRegions) {
+    } else if (routeConfig.isRegions) {
       const route: StateRoute = []
-      target.regions[dKey] = route
+      routeConfig.regions[dKey] = route
       yield [def, { stateName: dKey }]
       if (sub) {
         yield* o_genStateEntryData(childTree, { isRegions: false, route, isRegionChild: true }, -1, sub)
       }
     } else {
-      const { route, isRegionChild } = target
+      const { route, isRegionChild } = routeConfig
       route.push(dKey)
       yield [def, { stateName: dKey, isRegionChild }]
       if (sub) {
@@ -469,7 +477,7 @@ function* o_genStateEntryData(
     }
   }
   if (isLeaf && 'initial' in stateDefinition && stateDefinition.initial) {
-    yield* o_genStateEntryData(oo_addSubStatesToDest(Object.create(null), stateDefinition), target, -1, stateDefinition)
+    yield* o_genStateEntryData(oo_addSubStatesToDest(Object.create(null), stateDefinition), routeConfig, -1, stateDefinition)
   }
 }
 
@@ -478,7 +486,7 @@ export function* updateStateRouteForEntry(
   fullToSplittees: string[][],
   crrStates: StateRoute,
   stateDefinition: NormalizedDefinition,
-) {
+): Generator<[stateItem: NStateItemDef<string>, StateEntryAdditionalData]> {
   // fullToSplittees: [['a','aa','aaa'], ['a','ab','aba'], ['a','ab','abb']]
   // -> destTree: {a:{aa:{aaa:{}}, ab:{aba:{},abb:{}}}}
   const transitionDestinations = (() => {
@@ -747,8 +755,7 @@ export function* genChildDoneEvents<C extends MContext, Ex extends SendableEvent
       throw new Error(`Internal error: state "${parallelRoot}" is not found in current states.`)
     }
     const [route, idx] = remaining!
-    // biome-ignore lint/complexity/noBannedTypes: x
-    const parallelRouteEl = route[idx]! as Exclude<StateRoute[number], String>
+    const parallelRouteEl = route[idx]! as Extract<StateRoute[number], { parallel: string }>
     const output = o_gatherAllChildrenOutputs(parallelRouteEl.regions, parallelRoot, fnBaseParams, stateCatalog)
     if (output) {
       parallelRouteEl.output = output

@@ -145,21 +145,26 @@ describe('rt_main_enqueue', () => {
   })
 
   test('7:ネストした enqueue はサポート外', async () => {
-    const calls: string[] = []
-    const machine = makeMachine({}, ({ entryHook }) => ({
-      a: [
-        entryHook(({ enqueue }) => {
-          enqueue(() => {
-            enqueue(() => calls.push('inner'))
-          })
-          enqueue(() => calls.push('outer'))
-        }),
-      ],
-    }))
-    expect(() => {
-      makeRuntime(machine).start()
-      jest.runAllTimers()
-    }).toThrow()
+    const spy = jest.spyOn(console, 'error').mockImplementation(() => { })
+    try {
+      const calls: string[] = []
+      const machine = makeMachine({}, ({ entryHook }) => ({
+        a: [
+          entryHook(({ enqueue }) => {
+            enqueue(() => {
+              enqueue(() => calls.push('inner'))
+            })
+            enqueue(() => calls.push('outer'))
+          }),
+        ],
+      }))
+      expect(() => {
+        makeRuntime(machine).start()
+        jest.runAllTimers()
+      }).toThrow()
+    } finally {
+      spy.mockRestore()
+    }
   })
 
   test('8: exit', async () => {
