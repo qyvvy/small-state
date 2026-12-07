@@ -190,9 +190,10 @@ function runMicrosteps<
     execTExecActions(internalTExecs, actionRunner)
     actionRunner.updateEvent(savedEvent as E)
 
-      ;[hasTransitioned, doneEvent] =
-        runExitAndEntryThenAlways(internalTExecs, crrStates, actionRunner, machineInternal, rtOutbound, internalQueue) ||
-        hasTransitioned
+    let tmp: boolean
+      ;[tmp, doneEvent] =
+        runExitAndEntryThenAlways(internalTExecs, crrStates, actionRunner, machineInternal, rtOutbound, internalQueue)
+    hasTransitioned ||= tmp
   }
 
   return [hasTransitioned, doneEvent] as const
