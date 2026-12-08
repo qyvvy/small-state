@@ -420,7 +420,7 @@ A dictionary object containing basic machine settings and configuration properti
 - `guards?: Record<string, (args: CommonArgs, params: unknown)=>boolean>`
   - Register guard functions used to evaluate transition eligibility. Registered guard functions can be referenced by string names.
   - If a guard accepts parameters via its second argument `params`, pass an object formatted as `{[guardName: string]: ParamsValueOrFn}` (where the value is either a parameter value or a function returning it) instead of a simple string name when referencing the guard.
-- `actions?: Record<string, (arg: {context, c, event, e, input, update, emit}, params: unknown)=>unknown>`
+- `actions?: Record<string, (arg: {context, c, event, e, input, update, emit, invokeOutput}, params: unknown)=>unknown>`
   - Register side-effect action functions to execute during transitions. Registered actions can be referenced by string names.
   - If an action accepts parameters via its second argument `params`, pass an object formatted as `{[actionName: string]: ParamsValueOrFn}` (where the value is either a parameter value or a function returning it) instead of a simple string name when calling the action.
 - `services?: Record<string, AnyMachine | ServiceFn>`
@@ -484,45 +484,58 @@ The following helper functions are provided in `tools`:
   - When all regions reach final states, the parent state's `':childDone:'` event fires (if defined).
     - If final states inside regions return values, the `output` object of `':childDone:'` will contain Region names as keys and returned final values as dictionary entries. Unreturned region final values are omitted.
   - NOTE: The `parallel` API structure may change in future releases.
-- `invoke(service, config?, ...events)`
-  - When entering the state, if the state is not final, starts the function or machine specified in the `service` argument.
+- `invoke(service, config?, ...events, stateDefinition?)`
+  - When entering the state, if the state is not `final`, starts the function or machine specified in the `service` argument.
     - If `final` is set on the state, `invoke` is ignored.
     - Multiple `invoke` calls can be specified for a single state.
-  - `':done:'` and `':error:'` events are provided. Specifying them in the `events` argument in the form `on(':done:', ...)` or `on(':error:', ...)` lets you run handlers when the service finishes normally or exits with an error.
-  - An invoked service is stopped when exiting that state. In that case, the `':done:'` event does not fire.
-  - If multiple invoked services trigger parent transition events at the same time, they contend and only the event processed first is handled.
-  - Argument `service`
-    - Accepts direct machine references, inline functions, or service name strings registered in `MachineConfig.services`.
-    - Defining parameter-accepting functions as raw inline literals can break TypeScript inference; wrap inline service declarations with `defServiceFn` while explicitly typing parameters.
-    - Service functions receive 4 arguments (`input: InvocationInput, emit: Emit, listen: Listen, signal: AbortSignal`) and use their return values as output for `':done:'` events.
-      - Exception: If a service function returns a cleanup function, the `':done:'` event does not fire. The returned function is treated as a cleanup hook and executes when exiting the state.
-      - Events sent via `emit` or received via `listen` use types explicitly defined by the service function, not parent machine types.
-      - 4 parameters passed to service functions:
-        - `input: InvocationInput` - Value received from configuration `input`.
-        - `emit: (event: EmittableEvent) => void`
-          - Emit messages from child to parent. Emitted events can be handled using `...events` arguments in `invoke`.
-          - Allowed emitted event types are custom types defined by the service function itself.
-            - Wrapping functions with `defServiceFn` and annotating `emit` with `Emit<EmittableEvent>` allows parent machines to infer emitted event types.
-        - `listen: (listener: (event: SendableEvent) => void) => void`
-          - Registers event listeners to process messages sent from parent machines via `sendTo`.
-        - `signal: AbortSignal`
-          - Abort signal used to check if execution was stopped. `signal.aborted === true` indicates the service has been terminated.
-  - Argument `config` - Optional configuration object with the following properties:
-    - `input?: (args: CommonArgs) => InvocationInput`
-      - Returns values passed as the `input` argument to `service`. Can return any data type.
-    - `subKey?: string|number`
-      - Mandatory when spawning multiple concurrent instances of the same service name registered in `services`. Omitting `subKey` during duplicate instances throws an error.
-      - Named services track execution by key; `subKey` prevents collisions between identical service names.
-      - When set, services register under `${serviceName}:${subKey}` in `snapshot._children`.
-      - When using `sendTo`, target services must include `subKey`.
-  - Argument `...events`
-    - Use `on` functions to intercept internal events generated within invoked services. Supports custom events emitted via `emit` alongside standard built-in events.
-    - Standard built-in event definitions:
-      - `{type: ':done:', output: unknown}`
-        - Emitted upon successful completion of the service.
-        - `output` contains the awaited function return value or the machine's `output` function result.
-      - `{type: ':error:', error: unknown}`
-        - Emitted when service execution fails with an error.
+  - The variadic `...events` argument accepts events in the `on(...)` format. You can receive events emitted from the service, or specify handlers for completion and errors.
+    - Special event names `':done:'` and `':error:'` are provided by the system for when a service finishes or errors.
+      - If a transition occurs out of the state before the service finishes for any reason, the invoked service is stopped. In that case, `':done:'` does not fire.
+    - Specifying an event with any other name in `on(...)` lets you watch events emitted by the service and execute handlers in response to them.
+    - If `':done:'` events from multiple invoked services trigger parent transition events at the same time, they contend and only the event whose `':done:'` fired first is processed.
+  - The `stateDefinition` argument is an array inside which you can define `on(...)`, `entryHook(...)`, `exitHook(...)`, `subState(...)`, and `parallel(...)`.
+    - Processing moves into these after the `invoke` finishes and the `':done:'` event fires, and they are treated as the state's definition. When this is defined, you cannot write state definitions outside the `invoke` or inside other `invoke` calls in the same state.
+    - Inside this definition, functions can access the `invokeOutput` property. `invokeOutput` stores the output of that `invoke` and can be referenced until exiting that state.
+
+- Argument `service`
+  - The `service` argument can be a machine or function passed directly, or a service name registered in `services` of `makeMachine`'s `MachineConfig`.
+  - When passing a function literal, defining it to take arguments breaks type inference; in that case, wrap the function with `defServiceFn` and specify types on the function's arguments.
+  - Service functions receive four arguments (`input: InvocationInput, emit: Emit, listen: Listen, signal: AbortSignal`), and their return value is used as the `output` of the `':done:'` event.
+    - However, if the service function returns a function, the `':done:'` event does not fire. That returned function is treated as a cleanup function and runs when exiting that state.
+    - Events sent or received via `emit` or `listen` will have types uniquely defined by this function rather than parent events.
+    - Four arguments passed to a service function:
+      - `input: InvocationInput` - The value passed from `config`'s `input`.
+      - `emit: (event: EmittableEvent) => void`
+        - A function used to communicate from child to parent. Event objects passed to this function can be subscribed to via the `...events` argument.
+        - The event types that can be passed here are not the parent's `Event`, but events uniquely defined by this function itself.
+          - When using `defServiceFn`, typing the `emit` argument with `Emit<EmittableEvent>` allows the parent machine to recognize and accept the type.
+      - `listen: (listener: (event: SendableEvent) => void) => void`
+        - Registers a listener function to subscribe to events sent from the parent via `sendTo`.
+      - `signal: AbortSignal`
+        - An object to internally detect whether this function has already been treated as stopped. When `signal.aborted` is `true`, the function is treated as stopped due to reasons such as exiting the state.
+- Argument `config` - An optional configuration object. It can have the following properties:
+  - `input?: (args: CommonArgs) => InvocationInput`
+    - The return value of this function can be used as the `input` value for `service`. It can be of any type.
+  - `subKey?: string|number`
+    - Required when starting multiple instances of the same service name among services registered in `services`. Otherwise, an error occurs.
+    - This is because named services are started under that name and cannot be started multiple times under the same name; this option works around that.
+    - When specified, the service is started and registered in `snapshot._children` under the key `${serviceName}:${subKey}`.
+    - When specified, you must also specify the subkey when sending via `sendTo`.
+- Argument `...events`
+  - A variadic argument that accepts multiple arguments in the `on(...)` format.
+  - Using the `on` function, you can configure handlers hooked to events occurring within that service. In addition to built-in events, you can also hook into events emitted from within that service using `emit`.
+  - The built-in event types are as follows:
+    - `{type: ':done:', output: unknown}`
+      - Emitted when the service finishes normally.
+      - `output` is set to the awaited return value when the service is a function, or the return value of the `output` function when the service is a machine.
+    - `{type: ':error:', error: unknown}`
+      - Emitted when the service terminates abnormally with an error.
+- Argument `stateDefinition`
+  - An optional array argument inside which you can define `on(...)`, `entryHook(...)`, `exitHook(...)`, `subState(...)`, and `parallel(...)`.
+  - When this is defined, `stateDefinition` cannot be defined outside the `invoke` or inside other `invoke` calls in the same state.
+  - When this is defined, the machine waits until the `invoke` completes, and the state name is represented with `:PENDING` appended to the end.
+    - After the `invoke` completes and the `':done:'` event fires, processing moves into `stateDefinition`, and functions defined here can reference the `invoke` output via the `invokeOutput` property. This can be referenced until exiting this state.
+  - Useful when you want to prepare a value to reference only within a specific state, or when you want to obtain a value asynchronously without creating a dedicated state for it.
 
 #### makeMachine > Parameters Passed to Callbacks
 
@@ -538,6 +551,8 @@ Most callback functions receive an object matching `CommonArgs` as their first p
   - `e` - Shorthand property for `event`. Provided for convenience.
   - `input` - Static input data passed during machine runtime creation. Should remain immutable during lifecycle execution.
     - While functions with side effects can technically be passed via `input`, side effects should ideally be dispatched via `emit`.
+- `invokeOutput`
+    - Valid only within processing inside the `stateDefinition` argument of an `invoke` call. You can reference the output of the `invoke` through this property.
 
 Callback parameters of this form are supplied to:
 - `MachineConfig` functions (`output`, `guard`, `actions`, `guards` params, `invoke` input, `final`).
@@ -567,7 +582,7 @@ First-argument objects passed to `ActionFn` handlers in `entryHook`, `exitHook`,
 - `enqueue`
 - `enqueue: (type: string, params?: ParamsValue | ((args: CommonArgs)=>ParamValue)) => void`
 - `enqueue: (type: {[guardName: string]: ParamsValueOrFn}) => void`
-- `enqueue: (fn: (args: {context, c, event, e, input, update, emit})=>void) => void`
+- `enqueue: (fn: (args: {context, c, event, e, input, update, emit, invokeOutput})=>void) => void`
   - Used with `check` to build dynamic execution queues. Enqueued actions do not run immediately; they are scheduled to execute sequentially after exiting the active action function scope.
   - Accepts registered action names, parameterized action configuration objects, or inline action functions.
   - If `update` was called outside or in a preceding action, reference context inside enqueued callback parameters to read updated context states.
