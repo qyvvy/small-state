@@ -38,10 +38,13 @@ function execTExecActions(
   let i: number, tExec: TransitionExec, action: NormalizedAction
   try {
     for (tExec of tExecs) {
+      const { ivkOutputKey } = tExec
+      actionRunner.tapInvokeOutput(ivkOutputKey)
       for ([i, action] of tExec.transition.actions.entries()) {
         actionRunner.execAction(action)
         actionRunner.processQueue()
       }
+      actionRunner.untapInvokeOutput()
     }
   } catch (err) {
     const { tIndex, from } = tExec!
@@ -85,6 +88,7 @@ export function initRuntime<
   const tExecs: TransitionExec[] = [
     {
       transition: { to: initial, fullTo: `${ST_DELIM}${initial}`, guards: [], actions: [] },
+      ivkOutputKey: undefined,
       from: ':init:',
       tIndex: 0, // dummy
     },
@@ -124,11 +128,12 @@ export function macrostep<
   const tExecs = deriveEventTransition(
     rawEvent.type,
     internalEPayload,
-    actionRunner.makeFnBaseParam(),
+    actionRunner.makeFnBaseParamWithoutIvkOutput(),
     crrStates,
     guards,
     stateCatalog,
     topLvDefItem,
+    rtOutbound.ivkOutputs,
   )
   execTExecActions(tExecs, actionRunner)
 
@@ -172,7 +177,7 @@ function runMicrosteps<
   )
 
   const { guards, stateCatalog, topLvDefItem } = machineInternal
-  const { makeFnBaseParam } = actionRunner
+  const { makeFnBaseParamWithoutIvkOutput } = actionRunner
   while (internalQueue.length) {
     const [event, payload] = internalQueue.shift()!
     const savedEvent = actionRunner.event
@@ -180,11 +185,12 @@ function runMicrosteps<
     const internalTExecs = deriveEventTransition(
       event.type,
       payload,
-      makeFnBaseParam(),
+      makeFnBaseParamWithoutIvkOutput(),
       crrStates,
       guards,
       stateCatalog,
       topLvDefItem,
+      rtOutbound.ivkOutputs,
     )
 
     execTExecActions(internalTExecs, actionRunner)
@@ -277,16 +283,19 @@ function exitAndEntry<
       try {
         for (const pth of exitPaths) {
           const { def } = stateCatalog.get(pth)!
-          const { invocations, exitHooks } = def
+          const { exitHooks, ivkOutputKey, invocations } = def
           if (exitHooks) {
+            actionRunner.tapInvokeOutput(ivkOutputKey)
             for ([i, action] of exitHooks.entries()) {
               actionRunner.execAction(action)
               actionRunner.processQueue()
             }
+            actionRunner.untapInvokeOutput()
           }
           if (invocations.length) {
             stopInvocations(invocations, rtOutbound)
           }
+          delete rtOutbound.ivkOutputs[pth]
         }
       } catch (err) {
         console.error(`small-state: ${String(err)}`, {
@@ -300,7 +309,7 @@ function exitAndEntry<
     }
   }
 
-  const { makeFnBaseParam } = actionRunner
+  const { makeFnBaseParamWithoutIvkOutput } = actionRunner
   const stChangingTExecs = tExecs.filter(({ transition: { fullTo } }) => fullTo) as Required<TransitionExec>[]
 
   // Entry:
@@ -308,8 +317,9 @@ function exitAndEntry<
   if (stChangingTExecs.length) {
     const accReachedFinal: [
       pPath: string,
+      ivkOutputKey: string | undefined,
       isRegionChild: boolean | undefined,
-      final: boolean | ((args: FnBaseParams<C, Ex, I>[0]) => unknown),
+      final: boolean | ((args: FnBaseParams<C, Ex, I, any>[0]) => unknown),
     ][] = []
 
     const fullToSplittees = stChangingTExecs.map(({ transition }) => splitStPath(transition.fullTo!))
@@ -319,29 +329,29 @@ function exitAndEntry<
       action: NormalizedAction
     try {
       for (const [def, additional] of enteredStItemDefs) {
-        const { invocations, entryHooks, final, pPath } = def
-        if (entryHooks) {
+        const { ivkOutputIdx, ivkOutputKey, invocations, entryHooks, final, pPath } = def
+        const pending = additional.pending
+        const pth = `${pPath}${ST_DELIM}${additional.stateName}`
+        actionRunner.tapInvokeOutput(ivkOutputKey)
+        if (!pending && entryHooks) {
           for ([j, action] of entryHooks.entries()) {
             actionRunner.execAction(action)
             actionRunner.processQueue()
           }
         }
-        if (invocations.length) {
-          launchInvocations(
-            invocations,
-            `${pPath}${ST_DELIM}${additional.stateName}`,
-            makeFnBaseParam,
-            services,
-            rtOutbound,
-          )
-        }
         if (final) {
           if (!pPath) {
-            doneEvent = { type: ':done:', output: typeof final === 'function' ? final(makeFnBaseParam()) : undefined }
+            doneEvent = {
+              type: ':done:',
+              output: typeof final === 'function' ? final(makeFnBaseParamWithoutIvkOutput(true)) : undefined,
+            }
           } else {
-            accReachedFinal.push([pPath, additional.isRegionChild, final])
+            accReachedFinal.push([pPath, ivkOutputKey, additional.isRegionChild, final])
           }
+        } else if (invocations.length && (ivkOutputIdx < 0 || pending)) {
+          launchInvocations(invocations, ivkOutputIdx, pth, makeFnBaseParamWithoutIvkOutput(true), services, rtOutbound)
         }
+        actionRunner.untapInvokeOutput()
         i += 1
       }
     } catch (err) {
@@ -354,10 +364,18 @@ function exitAndEntry<
       })
       throw err
     }
-    internalQueue.push(...genChildDoneEvents(accReachedFinal, makeFnBaseParam(), crrStates, stateCatalog))
+    internalQueue.push(
+      ...genChildDoneEvents(accReachedFinal, actionRunner.makeFnBaseParamWithIvkKey, crrStates, stateCatalog),
+    )
   }
 
-  const alwaysTExecs = evalAlwaysEvent(makeFnBaseParam(), crrStates, guards, stateCatalog)
+  const alwaysTExecs = evalAlwaysEvent(
+    makeFnBaseParamWithoutIvkOutput(),
+    crrStates,
+    guards,
+    stateCatalog,
+    rtOutbound.ivkOutputs,
+  )
   execTExecActions(alwaysTExecs, actionRunner, ':always:')
 
   return [alwaysTExecs, !!stChangingTExecs.length, doneEvent]

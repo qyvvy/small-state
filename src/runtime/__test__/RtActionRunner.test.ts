@@ -22,11 +22,12 @@ describe('RtActionRunner', () => {
         {
           inc: ({ c, update }) => update({ count: c.count + 1 }),
         },
-        { id: '', emit: (emitted) => mockFn1(emitted), children: {}, enqueueEvent: () => null },
+        { id: '', emit: (emitted) => mockFn1(emitted), children: {}, enqueueEvent: () => null, ivkOutputs: {} },
       )
     })
 
     test('check', async () => {
+      actionRunner.tapInvokeOutput(undefined)
       actionRunner.execAction(({ check }) => {
         expect(check('guardFalse')).toBe(false)
         expect(check('guardFoo', { value: 5 })).toBe(false)
@@ -43,14 +44,18 @@ describe('RtActionRunner', () => {
           }),
         ).toBe(false)
       })
+      actionRunner.untapInvokeOutput()
 
       expect(actionRunner.context, 'context 同一性確認').toBe(context)
     })
 
     test('emit', async () => {
+      actionRunner.tapInvokeOutput(undefined)
       actionRunner.execAction(({ emit }) => {
         emit({ type: 'emittedFoo' })
       })
+      actionRunner.untapInvokeOutput()
+
       expect(mockFn1).toHaveBeenCalledTimes(1)
       expect(mockFn1.mock.calls[0]).toEqual([{ type: 'emittedFoo' }])
 
@@ -58,6 +63,7 @@ describe('RtActionRunner', () => {
     })
 
     test('update 1', async () => {
+      actionRunner.tapInvokeOutput(undefined)
       actionRunner.execAction(({ c, update }) => {
         expect(c).toEqual({
           name: '',
@@ -74,6 +80,8 @@ describe('RtActionRunner', () => {
       })
       actionRunner.execAction('inc')
       actionRunner.execAction('inc')
+      actionRunner.untapInvokeOutput()
+
       expect(actionRunner.context).toEqual({
         name: 'ken',
         count: 2,
@@ -84,6 +92,7 @@ describe('RtActionRunner', () => {
     })
 
     test('update 2', async () => {
+      actionRunner.tapInvokeOutput(undefined)
       actionRunner.execAction(({ c, check, enqueue, update }) => {
         expect(c, '初期状態').toEqual({
           name: '',
@@ -111,6 +120,8 @@ describe('RtActionRunner', () => {
         update({ count: 10, flag: true })
       })
       actionRunner.processQueue()
+      actionRunner.untapInvokeOutput()
+
       expect(actionRunner.context).toEqual({
         name: 'emi',
         count: 11,

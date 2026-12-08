@@ -94,6 +94,7 @@ export class Runtime<M extends AnyMachine> {
     enqueueEvent: this.#enqueueEvent,
     emit: this.#_emit.bind(this),
     children: {},
+    ivkOutputs: {},
   }
   #subscribers = new Set<Subscriber<M>>()
   #emittedListeners: Map<string, Set<(emittedEvent: EM<M>) => void>> = new Map()

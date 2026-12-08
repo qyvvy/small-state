@@ -18,6 +18,7 @@ const DFL_NST_ITEM_DEF: NStateItemDef<string> = {
   entryHooks: null,
   exitHooks: null,
   invocations: [],
+  ivkOutputIdx: -2,
   internalEvents: {},
   events: {},
 }
@@ -126,7 +127,7 @@ describe('runtime_step.core', () => {
 
     describe('parallel', () => {
       test('1:', async () => {
-        const stateRoute = ['a', { parallel: 'ab', regions: { ab1: ['ab1a', 'ab1ab'], ab2: [], ab3: ['ab3b'] } }]
+        const stateRoute = ['a', { parallel: 'ab', pending: false, regions: { ab1: ['ab1a', 'ab1ab'], ab2: [], ab3: ['ab3b'] } }]
         const result = genExitPathsAndDeleteFromCrrStates(stateRoute, '/a')
         expect([...result]).toEqual([
           '/a/ab/ab1/ab1a/ab1ab',
@@ -141,7 +142,7 @@ describe('runtime_step.core', () => {
       })
 
       test('2:parallelを指定', async () => {
-        const stateRoute = ['a', { parallel: 'ab', regions: { ab1: ['ab1a', 'ab1ab'], ab2: [], ab3: ['ab3b'] } }]
+        const stateRoute = ['a', { parallel: 'ab', pending: false, regions: { ab1: ['ab1a', 'ab1ab'], ab2: [], ab3: ['ab3b'] } }]
         const result = genExitPathsAndDeleteFromCrrStates(stateRoute, '/a/ab')
         expect([...result]).toEqual([
           '/a/ab/ab1/ab1a/ab1ab',
@@ -151,21 +152,21 @@ describe('runtime_step.core', () => {
           '/a/ab/ab3/ab3b',
           '/a/ab/ab3',
         ])
-        expect(stateRoute).toEqual(['a', { parallel: 'ab', regions: {} as any }])
+        expect(stateRoute).toEqual(['a', { parallel: 'ab', pending: false, regions: {} as any }])
       })
 
       test('3:regionを指定', async () => {
-        const stateRoute = ['a', { parallel: 'ab', regions: { ab1: ['ab1a', 'ab1ab'], ab2: [], ab3: ['ab3b'] } }]
+        const stateRoute = ['a', { parallel: 'ab', pending: false, regions: { ab1: ['ab1a', 'ab1ab'], ab2: [], ab3: ['ab3b'] } }]
         const result = genExitPathsAndDeleteFromCrrStates(stateRoute, '/a/ab/ab1')
         expect([...result]).toEqual(['/a/ab/ab1/ab1a/ab1ab', '/a/ab/ab1/ab1a'])
-        expect(stateRoute).toEqual(['a', { parallel: 'ab', regions: { ab1: [], ab2: [], ab3: ['ab3b'] } }])
+        expect(stateRoute).toEqual(['a', { parallel: 'ab', pending: false, regions: { ab1: [], ab2: [], ab3: ['ab3b'] } }])
       })
 
       test('4:regionの子を指定', async () => {
-        const stateRoute = ['a', { parallel: 'ab', regions: { ab1: ['ab1a', 'ab1ab'], ab2: [], ab3: ['ab3b'] } }]
+        const stateRoute = ['a', { parallel: 'ab', pending: false, regions: { ab1: ['ab1a', 'ab1ab'], ab2: [], ab3: ['ab3b'] } }]
         const result = genExitPathsAndDeleteFromCrrStates(stateRoute, '/a/ab/ab1/ab1a')
         expect([...result]).toEqual(['/a/ab/ab1/ab1a/ab1ab'])
-        expect(stateRoute).toEqual(['a', { parallel: 'ab', regions: { ab1: ['ab1a'], ab2: [], ab3: ['ab3b'] } }])
+        expect(stateRoute).toEqual(['a', { parallel: 'ab', pending: false, regions: { ab1: ['ab1a'], ab2: [], ab3: ['ab3b'] } }])
       })
     })
   })
@@ -345,7 +346,7 @@ describe('runtime_step.core', () => {
 
       test('3.1: ステート遷移先が parallel である場合、子がすべて対象になる', () => {
         const destStates = [['a']] // これより下に子ステートがある
-        const crrStates = [{ parallel: 'a', regions: {} }]
+        const crrStates = [{ parallel: 'a', pending: false, regions: {} }]
         const results = [...updateStateRouteForEntry(destStates, crrStates, stateDefinition)]
 
         expect(results.map(([_, { stateName }]) => stateName)).toEqual([
@@ -370,11 +371,13 @@ describe('runtime_step.core', () => {
         expect(crrStates, 'crrStateTree に新しい経路を追加する').toEqual([
           {
             parallel: 'a',
+            pending: false,
             regions: {
               a1: ['a1a'],
               a2: [
                 {
                   parallel: 'a2b',
+                  pending: false,
                   regions: {
                     a2b1: ['a2b1a'],
                     a2b2: [],
@@ -388,7 +391,7 @@ describe('runtime_step.core', () => {
 
       test('3.2: parallel の leaf を指定した場合でも途中の parallel も起動する', () => {
         const destStates = [['a', 'a1', 'a1b']] // これより下に子ステートがある
-        const crrStates = [{ parallel: 'a', regions: { a1: [] } as any }]
+        const crrStates = [{ parallel: 'a', pending: false, regions: { a1: [] } as any }]
         const results = [...updateStateRouteForEntry(destStates, crrStates, stateDefinition)]
 
         expect(results.map(([_, { stateName }]) => stateName)).toEqual(['a1b', 'a2', 'a2b', 'a2b1', 'a2b1a', 'a2b2'])
@@ -404,11 +407,13 @@ describe('runtime_step.core', () => {
         expect(crrStates, 'crrStateTree に新しい経路を追加する').toEqual([
           {
             parallel: 'a',
+            pending: false,
             regions: {
               a1: ['a1b'],
               a2: [
                 {
                   parallel: 'a2b',
+                  pending: false,
                   regions: {
                     a2b1: ['a2b1a'],
                     a2b2: [],
@@ -425,7 +430,7 @@ describe('runtime_step.core', () => {
           ['a', 'a1', 'a1a'],
           ['a', 'a2', 'a2b'],
         ]
-        const crrStates = [{ parallel: 'a', regions: { a1: [] as StateRoute, a2: [] as StateRoute } }]
+        const crrStates = [{ parallel: 'a', pending: false, regions: { a1: [] as StateRoute, a2: [] as StateRoute } }]
         const results = [...updateStateRouteForEntry(destStates, crrStates, stateDefinition)]
 
         expect(results.map(([_, { stateName }]) => stateName)).toEqual(['a1a', 'a2b', 'a2b1', 'a2b1a', 'a2b2'])
@@ -434,11 +439,13 @@ describe('runtime_step.core', () => {
         expect(crrStates, 'crrStateTree に新しい経路を追加する').toEqual([
           {
             parallel: 'a',
+            pending: false,
             regions: {
               a1: ['a1a'],
               a2: [
                 {
                   parallel: 'a2b',
+                  pending: false,
                   regions: {
                     a2b1: ['a2b1a'],
                     a2b2: [],
@@ -455,7 +462,7 @@ describe('runtime_step.core', () => {
   describe.todo('genChildDoneEvents', () => { })
 
   describe('x_findDeepestTransitions', () => {
-    const findTransition = ({ events }: TopLvStDefItem<string>, eType: string) => {
+    const findTransitionInState = ({ events }: TopLvStDefItem<string>, eType: string) => {
       const transitions = events[eType]
       if (!transitions) {
         return undefined
@@ -463,7 +470,7 @@ describe('runtime_step.core', () => {
       const tIndex = transitions.findIndex(
         ({ guards }) => !guards.length || (guards as (() => boolean)[]).every((guard) => guard()),
       )
-      return tIndex != -1 ? { tIndex, transition: transitions[tIndex]! } : undefined
+      return tIndex != -1 ? { tIndex, transition: transitions[tIndex]!, ivkOutputKey: undefined } : undefined
     }
 
     const DFL_STATE_ITEM_DEF: NStateItemDef<string> = {
@@ -472,6 +479,7 @@ describe('runtime_step.core', () => {
       entryHooks: null,
       exitHooks: null,
       invocations: [],
+      ivkOutputIdx: -2,
       internalEvents: {},
       events: {},
     }
@@ -482,7 +490,7 @@ describe('runtime_step.core', () => {
 
     test('0:空のstateRoute', async () => {
       const activeParallelSet = new Set<string>()
-      expect(x_findDeepestTransitions([], 0, '', activeParallelSet, stateCatalog, findTransition, 'FIRE')).toEqual([
+      expect(x_findDeepestTransitions([], 0, '', activeParallelSet, stateCatalog, findTransitionInState, 'FIRE')).toEqual([
         [],
         [],
       ])
@@ -498,7 +506,7 @@ describe('runtime_step.core', () => {
           ['/a/aa/aaa', { def: { ...DFL_STATE_ITEM_DEF }, sub: null }],
         ])
         expect(
-          x_findDeepestTransitions(['a', 'aa', 'aaa'], 0, '', activeParallelSet, stateCatalog, findTransition, 'FIRE'),
+          x_findDeepestTransitions(['a', 'aa', 'aaa'], 0, '', activeParallelSet, stateCatalog, findTransitionInState, 'FIRE'),
         ).toEqual([[], ['/a/aa/aaa']])
         expect([...activeParallelSet]).toEqual([])
       })
@@ -525,7 +533,7 @@ describe('runtime_step.core', () => {
           ],
         ])
         expect(
-          x_findDeepestTransitions(['a', 'aa', 'aaa'], 0, '', activeParallelSet, stateCatalog, findTransition, 'FIRE'),
+          x_findDeepestTransitions(['a', 'aa', 'aaa'], 0, '', activeParallelSet, stateCatalog, findTransitionInState, 'FIRE'),
         ).toEqual([
           [
             {
@@ -536,6 +544,7 @@ describe('runtime_step.core', () => {
                 actions: [],
                 guards: [expect.any(Function)],
               },
+              ivkOutputKey: undefined,
             },
           ],
           [],
@@ -555,7 +564,7 @@ describe('runtime_step.core', () => {
           ['/a/aa/aaa', { def: { ...DFL_STATE_ITEM_DEF }, sub: null }],
         ])
         expect(
-          x_findDeepestTransitions(['a', 'aa', 'aaa'], 0, '', activeParallelSet, stateCatalog, findTransition, 'FIRE'),
+          x_findDeepestTransitions(['a', 'aa', 'aaa'], 0, '', activeParallelSet, stateCatalog, findTransitionInState, 'FIRE'),
         ).toEqual([
           [
             {
@@ -566,6 +575,7 @@ describe('runtime_step.core', () => {
                 actions: [],
                 guards: [expect.any(Function)],
               },
+              ivkOutputKey: undefined,
             },
           ],
           [],
@@ -584,7 +594,7 @@ describe('runtime_step.core', () => {
           ['/a/aa/aaa', { def: { ...DFL_STATE_ITEM_DEF }, sub: null }],
         ])
         expect(
-          x_findDeepestTransitions(['a', 'aa', 'aaa'], 0, '', activeParallelSet, stateCatalog, findTransition, 'FIRE'),
+          x_findDeepestTransitions(['a', 'aa', 'aaa'], 0, '', activeParallelSet, stateCatalog, findTransitionInState, 'FIRE'),
         ).toEqual([
           [
             {
@@ -595,6 +605,7 @@ describe('runtime_step.core', () => {
                 actions: [],
                 guards: [expect.any(Function)],
               },
+              ivkOutputKey: undefined,
             },
           ],
           [],
@@ -618,12 +629,12 @@ describe('runtime_step.core', () => {
         ])
         expect(
           x_findDeepestTransitions(
-            ['a', { parallel: 'aa', regions: { aa1: ['aa1a'], aa2: ['aa2b', 'aa2ba'] } }],
+            ['a', { parallel: 'aa', pending: false, regions: { aa1: ['aa1a'], aa2: ['aa2b', 'aa2ba'] } }],
             0,
             '',
             activeParallelSet,
             stateCatalog,
-            findTransition,
+            findTransitionInState,
             'FIRE',
           ),
         ).toEqual([[], ['/a/aa/aa1/aa1a', '/a/aa/aa2/aa2b/aa2ba']])
@@ -650,12 +661,12 @@ describe('runtime_step.core', () => {
         ])
         expect(
           x_findDeepestTransitions(
-            ['a', { parallel: 'aa', regions: { aa1: ['aa1a'], aa2: ['aa2b', 'aa2ba'] } }],
+            ['a', { parallel: 'aa', pending: false, regions: { aa1: ['aa1a'], aa2: ['aa2b', 'aa2ba'] } }],
             0,
             '',
             activeParallelSet,
             stateCatalog,
-            findTransition,
+            findTransitionInState,
             'FIRE',
           ),
         ).toEqual([
@@ -668,6 +679,7 @@ describe('runtime_step.core', () => {
                 actions: [],
                 guards: [expect.any(Function)],
               },
+              ivkOutputKey: undefined,
             },
             {
               firedIn: '/a/aa/aa2/aa2b',
@@ -677,6 +689,7 @@ describe('runtime_step.core', () => {
                 actions: [],
                 guards: [expect.any(Function)],
               },
+              ivkOutputKey: undefined,
             },
           ],
           [],
@@ -704,12 +717,12 @@ describe('runtime_step.core', () => {
         ])
         expect(
           x_findDeepestTransitions(
-            ['a', { parallel: 'aa', regions: { aa1: ['aa1a'], aa2: ['aa2b', 'aa2ba'] } }],
+            ['a', { parallel: 'aa', pending: false, regions: { aa1: ['aa1a'], aa2: ['aa2b', 'aa2ba'] } }],
             0,
             '',
             activeParallelSet,
             stateCatalog,
-            findTransition,
+            findTransitionInState,
             'FIRE',
           ),
         ).toEqual([
@@ -722,6 +735,7 @@ describe('runtime_step.core', () => {
                 actions: [],
                 guards: [expect.any(Function)],
               },
+              ivkOutputKey: undefined,
             },
           ],
           [],
@@ -749,12 +763,12 @@ describe('runtime_step.core', () => {
         ])
         expect(
           x_findDeepestTransitions(
-            ['a', { parallel: 'aa', regions: { aa1: ['aa1a'], aa2: ['aa2b', 'aa2ba'] } }],
+            ['a', { parallel: 'aa', pending: false, regions: { aa1: ['aa1a'], aa2: ['aa2b', 'aa2ba'] } }],
             0,
             '',
             activeParallelSet,
             stateCatalog,
-            findTransition,
+            findTransitionInState,
             'FIRE',
           ),
         ).toEqual([
@@ -767,6 +781,7 @@ describe('runtime_step.core', () => {
                 actions: [],
                 guards: [expect.any(Function)],
               },
+              ivkOutputKey: undefined,
             },
           ],
           [],
@@ -791,12 +806,12 @@ describe('runtime_step.core', () => {
         ])
         expect(
           x_findDeepestTransitions(
-            ['a', { parallel: 'aa', regions: { aa1: ['aa1a'], aa2: ['aa2b', 'aa2ba'] } }],
+            ['a', { parallel: 'aa', pending: false, regions: { aa1: ['aa1a'], aa2: ['aa2b', 'aa2ba'] } }],
             0,
             '',
             activeParallelSet,
             stateCatalog,
-            findTransition,
+            findTransitionInState,
             'FIRE',
           ),
         ).toEqual([
@@ -809,6 +824,7 @@ describe('runtime_step.core', () => {
                 actions: [],
                 guards: [expect.any(Function)],
               },
+              ivkOutputKey: undefined,
             },
           ],
           [],
@@ -846,9 +862,10 @@ describe('runtime_step.core', () => {
               'a',
               {
                 parallel: 'aa',
+                pending: false,
                 regions: {
-                  aa1: [{ parallel: 'aa1a', regions: { aa1a1: ['aa1a1a'], aa1a2: ['aa1a2a'] } }],
-                  aa2: [{ parallel: 'aa2b', regions: { aa2b1: ['aa2b1a', 'aa2b1aa'], aa2b2: [], aa2b3: ['aa2b3a'] } }],
+                  aa1: [{ parallel: 'aa1a', pending: false, regions: { aa1a1: ['aa1a1a'], aa1a2: ['aa1a2a'] } }],
+                  aa2: [{ parallel: 'aa2b', pending: false, regions: { aa2b1: ['aa2b1a', 'aa2b1aa'], aa2b2: [], aa2b3: ['aa2b3a'] } }],
                 },
               },
             ],
@@ -856,7 +873,7 @@ describe('runtime_step.core', () => {
             '',
             activeParallelSet,
             stateCatalog,
-            findTransition,
+            findTransitionInState,
             'FIRE',
           ),
         ).toEqual([
@@ -875,6 +892,7 @@ describe('runtime_step.core', () => {
                 actions: [],
                 guards: [expect.any(Function)],
               },
+              ivkOutputKey: undefined,
             },
           ],
           [],
@@ -918,9 +936,10 @@ describe('runtime_step.core', () => {
               'a',
               {
                 parallel: 'aa',
+                pending: false,
                 regions: {
-                  aa1: [{ parallel: 'aa1a', regions: { aa1a1: ['aa1a1a'], aa1a2: ['aa1a2a'] } }],
-                  aa2: [{ parallel: 'aa2b', regions: { aa2b1: ['aa2b1a', 'aa2b1aa'], aa2b2: [], aa2b3: ['aa2b3a'] } }],
+                  aa1: [{ parallel: 'aa1a', pending: false, regions: { aa1a1: ['aa1a1a'], aa1a2: ['aa1a2a'] } }],
+                  aa2: [{ parallel: 'aa2b', pending: false, regions: { aa2b1: ['aa2b1a', 'aa2b1aa'], aa2b2: [], aa2b3: ['aa2b3a'] } }],
                 },
               },
             ],
@@ -928,7 +947,7 @@ describe('runtime_step.core', () => {
             '',
             activeParallelSet,
             stateCatalog,
-            findTransition,
+            findTransitionInState,
             'FIRE',
           ),
         ).toEqual([
@@ -941,6 +960,7 @@ describe('runtime_step.core', () => {
                 actions: [],
                 guards: [expect.any(Function)],
               },
+              ivkOutputKey: undefined,
             },
             {
               firedIn: '/a/aa/aa2',
@@ -950,6 +970,7 @@ describe('runtime_step.core', () => {
                 actions: [],
                 guards: [expect.any(Function)],
               },
+              ivkOutputKey: undefined,
             },
           ],
           [],
@@ -983,9 +1004,10 @@ describe('runtime_step.core', () => {
             'a',
             {
               parallel: 'aa',
+              pending: false,
               regions: {
-                aa1: [{ parallel: 'aa1a', regions: { aa1a1: ['aa1a1a'], aa1a2: ['aa1a2a'] } }],
-                aa2: [{ parallel: 'aa2b', regions: { aa2b1: ['aa2b1a', 'aa2b1aa'], aa2b2: [], aa2b3: ['aa2b3a'] } }],
+                aa1: [{ parallel: 'aa1a', pending: false, regions: { aa1a1: ['aa1a1a'], aa1a2: ['aa1a2a'] } }],
+                aa2: [{ parallel: 'aa2b', pending: false, regions: { aa2b1: ['aa2b1a', 'aa2b1aa'], aa2b2: [], aa2b3: ['aa2b3a'] } }],
               },
             },
           ],
@@ -993,7 +1015,7 @@ describe('runtime_step.core', () => {
           '',
           activeParallelSet,
           stateCatalog,
-          findTransition,
+          findTransitionInState,
           'FIRE',
         )
         expect(result).toEqual([
@@ -1045,9 +1067,10 @@ describe('runtime_step.core', () => {
               'a',
               {
                 parallel: 'aa',
+                pending: false,
                 regions: {
-                  aa1: [{ parallel: 'aa1a', regions: { aa1a1: ['aa1a1a'], aa1a2: ['aa1a2a'] } }],
-                  aa2: [{ parallel: 'aa2b', regions: { aa2b1: ['aa2b1a', 'aa2b1aa'], aa2b2: [], aa2b3: ['aa2b3a'] } }],
+                  aa1: [{ parallel: 'aa1a', pending: false, regions: { aa1a1: ['aa1a1a'], aa1a2: ['aa1a2a'] } }],
+                  aa2: [{ parallel: 'aa2b', pending: false, regions: { aa2b1: ['aa2b1a', 'aa2b1aa'], aa2b2: [], aa2b3: ['aa2b3a'] } }],
                 },
               },
             ],
@@ -1055,7 +1078,7 @@ describe('runtime_step.core', () => {
             '',
             activeParallelSet,
             stateCatalog,
-            findTransition,
+            findTransitionInState,
             'FIRE',
           ),
         ).toEqual([
@@ -1068,6 +1091,7 @@ describe('runtime_step.core', () => {
                 actions: [],
                 guards: [expect.any(Function)],
               },
+              ivkOutputKey: undefined,
             },
             {
               firedIn: '/a/aa/aa2/aa2b/aa2b1/aa2b1a',
@@ -1077,6 +1101,7 @@ describe('runtime_step.core', () => {
                 actions: [],
                 guards: [expect.any(Function)],
               },
+              ivkOutputKey: undefined,
             },
           ],
           [],
@@ -1145,6 +1170,7 @@ describe('runtime_step.core', () => {
             ],
           ]),
           GLOBAL_DEF_ITEM,
+          {},
         ),
       ).toEqual([
         {
@@ -1157,6 +1183,7 @@ describe('runtime_step.core', () => {
             actions: [],
             guards: [],
           },
+          ivkOutputKey: undefined,
         },
       ])
     })
@@ -1171,7 +1198,7 @@ describe('runtime_step.core', () => {
           'foo',
           undefined,
           runtimeUtils.makeFnBaseParam({}, { type: 'foo' }, undefined),
-          [{ parallel: 'a', regions: { a1: ['a1a', 'a1aa'], a2: ['a2a'] } }],
+          [{ parallel: 'a', pending: false, regions: { a1: ['a1a', 'a1aa'], a2: ['a2a'] } }],
           {}, // machineGuards
           // stateCatalog
           new Map<string, NormalizedStateItemBoth>([
@@ -1238,6 +1265,7 @@ describe('runtime_step.core', () => {
             ],
           ]),
           GLOBAL_DEF_ITEM,
+          {},
         ),
       ).toEqual([
         {
@@ -1250,6 +1278,7 @@ describe('runtime_step.core', () => {
             guards: [],
             to: '/a/a1/a1b',
           },
+          ivkOutputKey: undefined,
         },
       ])
     })
@@ -1268,7 +1297,8 @@ describe('runtime_step.core', () => {
           [
             {
               parallel: 'a',
-              regions: { a1: ['a1a'], a2: [{ parallel: 'a2a', regions: { a2a1: ['a2a1a'], a2a2: ['a2a2a'] } }] },
+              pending: false,
+              regions: { a1: ['a1a'], a2: [{ parallel: 'a2a', pending: false, regions: { a2a1: ['a2a1a'], a2a2: ['a2a2a'] } }] },
             },
           ],
           {}, // machineGuards
@@ -1364,6 +1394,7 @@ describe('runtime_step.core', () => {
             ],
           ]),
           GLOBAL_DEF_ITEM,
+          {},
         ),
       ).toEqual([
         {
@@ -1376,6 +1407,7 @@ describe('runtime_step.core', () => {
             actions: [],
             guards: [],
           },
+          ivkOutputKey: undefined,
         },
         {
           lca: '/a/a2/a2a/a2a2',
@@ -1387,6 +1419,7 @@ describe('runtime_step.core', () => {
             actions: [],
             guards: [],
           },
+          ivkOutputKey: undefined,
         },
       ])
     })
@@ -1404,9 +1437,10 @@ describe('runtime_step.core', () => {
           [
             {
               parallel: 'a',
+              pending: false,
               regions: {
                 a1: ['a1a'],
-                a2: [{ parallel: 'a2a', regions: { a2a1: ['a2a1a'], a2a2: ['a2a2a'] } }],
+                a2: [{ parallel: 'a2a', pending: false, regions: { a2a1: ['a2a1a'], a2a2: ['a2a2a'] } }],
               },
             },
           ],
@@ -1513,6 +1547,7 @@ describe('runtime_step.core', () => {
             ],
           ]),
           GLOBAL_DEF_ITEM,
+          {},
         ),
       ).toEqual([
         {
@@ -1528,6 +1563,7 @@ describe('runtime_step.core', () => {
             actions: [],
             guards: [],
           },
+          ivkOutputKey: undefined,
         },
       ])
     })
@@ -1549,10 +1585,12 @@ describe('runtime_step.core', () => {
             [
               {
                 parallel: 'a',
+                pending: false,
                 regions: {
                   a1: [
                     {
                       parallel: 'a1a',
+                      pending: false,
                       regions: {
                         a1a1: ['a1a1a'],
                       },
@@ -1619,6 +1657,7 @@ describe('runtime_step.core', () => {
               ],
             ]),
             GLOBAL_DEF_ITEM,
+            {},
           ),
         ).toEqual([
           {
@@ -1631,6 +1670,7 @@ describe('runtime_step.core', () => {
               actions: [],
               guards: [],
             },
+            ivkOutputKey: undefined,
           },
         ])
       })
@@ -1648,10 +1688,12 @@ describe('runtime_step.core', () => {
             [
               {
                 parallel: 'a',
+                pending: false,
                 regions: {
                   a1: [
                     {
                       parallel: 'a1a',
+                      pending: false,
                       regions: {
                         a1a1: ['a1a1a'],
                         a1a2: [],
@@ -1719,6 +1761,7 @@ describe('runtime_step.core', () => {
               ],
             ]),
             GLOBAL_DEF_ITEM,
+            {},
           ),
         ).toEqual([
           {
@@ -1729,6 +1772,7 @@ describe('runtime_step.core', () => {
               actions: [],
               guards: [],
             },
+            ivkOutputKey: undefined,
           },
         ])
       })
@@ -1746,8 +1790,9 @@ describe('runtime_step.core', () => {
             [
               {
                 parallel: 'a',
+                pending: false,
                 regions: {
-                  a1: [{ parallel: 'a1a', regions: { a1a1: ['a1a1a'], a1a2: [] } }],
+                  a1: [{ parallel: 'a1a', pending: false, regions: { a1a1: ['a1a1a'], a1a2: [] } }],
                 },
               },
             ],
@@ -1809,6 +1854,7 @@ describe('runtime_step.core', () => {
               ],
             ]),
             GLOBAL_DEF_ITEM,
+            {},
           ),
         ).toEqual([
           {
@@ -1819,6 +1865,7 @@ describe('runtime_step.core', () => {
               actions: [],
               guards: [],
             },
+            ivkOutputKey: undefined,
           },
         ])
       })
@@ -1935,11 +1982,13 @@ describe('runtime_step.core', () => {
             [
               {
                 parallel: 'a',
+                pending: false,
                 regions: {
                   a1: ['a1a'],
                   a2: [
                     {
                       parallel: 'a2a',
+                      pending: false,
                       regions: {
                         a2a1: ['a2a1a'],
                         a2a2: ['a2a2a'],
@@ -1952,6 +2001,7 @@ describe('runtime_step.core', () => {
             {}, // machineGuards
             stateCatalog,
             GLOBAL_DEF_ITEM,
+            {},
           ),
         ).toEqual([
           {
@@ -1968,6 +2018,7 @@ describe('runtime_step.core', () => {
               actions: [],
               guards: [],
             },
+            ivkOutputKey: undefined,
           },
         ])
       })
@@ -1981,15 +2032,17 @@ describe('runtime_step.core', () => {
             [
               {
                 parallel: 'a',
+                pending: false,
                 regions: {
                   a1: ['a1a'],
-                  a2: [{ parallel: 'a2a', regions: { a2a1: ['a2a1a'], a2a2: ['a2a2a'] } }],
+                  a2: [{ parallel: 'a2a', pending: false, regions: { a2a1: ['a2a1a'], a2a2: ['a2a2a'] } }],
                 },
               },
             ],
             {}, // machineGuards
             stateCatalog,
             GLOBAL_DEF_ITEM,
+            {},
           ),
         ).toEqual([
           {
@@ -2005,6 +2058,7 @@ describe('runtime_step.core', () => {
               actions: [],
               guards: [],
             },
+            ivkOutputKey: undefined,
           },
         ])
       })
@@ -2020,9 +2074,10 @@ describe('runtime_step.core', () => {
             [
               {
                 parallel: 'a',
+                pending: false,
                 regions: {
                   a1: ['a1a'],
-                  a2: [{ parallel: 'a2a', regions: { a2a1: ['a2a1a'], a2a2: ['a2a2a'] } }],
+                  a2: [{ parallel: 'a2a', pending: false, regions: { a2a1: ['a2a1a'], a2a2: ['a2a2a'] } }],
                 },
               },
             ],
@@ -2121,6 +2176,7 @@ describe('runtime_step.core', () => {
               events: { foo: [{ to: 'b', fullTo: '/b', guards: [], actions: [] }] },
               internalEvents: {},
             },
+            {},
           ),
         ).toEqual([
           {
@@ -2137,6 +2193,7 @@ describe('runtime_step.core', () => {
               actions: [],
               guards: [],
             },
+            ivkOutputKey: undefined,
           },
         ])
       })
@@ -2151,9 +2208,10 @@ describe('runtime_step.core', () => {
           [
             {
               parallel: 'a',
+              pending: false,
               regions: {
                 a1: ['a1a'],
-                a2: [{ parallel: 'a2a', regions: { a2a1: ['a2a1a'], a2a2: ['a2a2a'] } }],
+                a2: [{ parallel: 'a2a', pending: false, regions: { a2a1: ['a2a1a'], a2a2: ['a2a2a'] } }],
               },
             },
           ],
@@ -2253,6 +2311,7 @@ describe('runtime_step.core', () => {
           ]),
 
           GLOBAL_DEF_ITEM,
+          {},
         ),
       ).toEqual([
         {
@@ -2265,6 +2324,7 @@ describe('runtime_step.core', () => {
             actions: [],
             guards: [],
           },
+          ivkOutputKey: undefined,
         },
       ])
     })
@@ -2285,6 +2345,7 @@ describe('runtime_step.core', () => {
                 leaves: ['/a/a1/a1a', '/a/a2/a2b/a2ba'],
                 tIndex: 0,
                 transition: { to: '/a/a2/a2c', fullTo: '/a/a2/a2c', actions: [], guards: [] },
+                ivkOutputKey: undefined,
               },
             ],
             ['/a'],
@@ -2295,6 +2356,7 @@ describe('runtime_step.core', () => {
             from: '/a/a2',
             tIndex: 0,
             transition: { to: '/a/a2/a2c', fullTo: '/a/a2/a2c', actions: [], guards: [] },
+            ivkOutputKey: undefined,
           },
         ])
       })
@@ -2308,6 +2370,7 @@ describe('runtime_step.core', () => {
                 leaves: ['/a/aa/aa1/aa1a', '/a/aa/aa2/aa2b/aa2ba'],
                 tIndex: 0,
                 transition: { to: '/b', fullTo: '/b', actions: [], guards: [] },
+                ivkOutputKey: undefined,
               },
             ],
             ['/a/aa'],
@@ -2319,7 +2382,8 @@ describe('runtime_step.core', () => {
             '/a/aa/aa2/aa2b/aa2ba',
           ],
           tIndex: 0,
-          transition: { to: '/b', fullTo: '/b', actions: [], guards: [] }
+          transition: { to: '/b', fullTo: '/b', actions: [], guards: [] },
+          ivkOutputKey: undefined,
         }])
       })
     })
@@ -2333,11 +2397,12 @@ describe('runtime_step.core', () => {
               tIndex: 0,
               leaves: ['/b/ba'],
               transition: { to: '/a/a1/a', fullTo: '/a/a1/a', actions: [], guards: [] },
+              ivkOutputKey: undefined,
             },
           ],
           ['/a'],
         ),
-      ).toEqual([{ lca: '', from: ['/b/ba'], tIndex: 0, transition: { to: '/a/a1/a', fullTo: '/a/a1/a', actions: [], guards: [] } }])
+      ).toEqual([{ lca: '', from: ['/b/ba'], tIndex: 0, transition: { to: '/a/a1/a', fullTo: '/a/a1/a', actions: [], guards: [] }, ivkOutputKey: undefined, }])
     })
 
     test('2.2: 別 parallel から parallel への遷移', async () => {
@@ -2349,11 +2414,12 @@ describe('runtime_step.core', () => {
               leaves: ['/b/b1/b1a', '/b/b2/b2a'],
               tIndex: 0,
               transition: { to: '/a/a1/a', fullTo: '/a/a1/a', actions: [], guards: [] },
+              ivkOutputKey: undefined,
             },
           ],
           ['/a', '/b'],
         ),
-      ).toEqual([{ lca: '', from: ['/b/b1/b1a', '/b/b2/b2a'], tIndex: 0, transition: { to: '/a/a1/a', fullTo: '/a/a1/a', actions: [], guards: [] } }])
+      ).toEqual([{ lca: '', from: ['/b/b1/b1a', '/b/b2/b2a'], tIndex: 0, transition: { to: '/a/a1/a', fullTo: '/a/a1/a', actions: [], guards: [] }, ivkOutputKey: undefined, }])
     })
 
     test('3: 同じ parallel から抜ける遷移が複数あるとき、先に定義されているほうを採用する。to がない処理はそのまま残す', async () => {
@@ -2365,26 +2431,29 @@ describe('runtime_step.core', () => {
               leaves: ['/a/a1/a1a'],
               tIndex: 0,
               transition: { to: '/b', fullTo: '/b', actions: [], guards: [] },
+              ivkOutputKey: undefined,
             },
             {
               firedIn: '/a/a2/a2a',
               leaves: ['/a/a2/a2a'],
               tIndex: 0,
               transition: { to: '/c', fullTo: '/c', actions: [], guards: [] },
+              ivkOutputKey: undefined,
             },
-            { firedIn: '/a/a3/a3a', leaves: ['/a/a3/a3a'], tIndex: 0, transition: { actions: [], guards: [] } },
+            { firedIn: '/a/a3/a3a', leaves: ['/a/a3/a3a'], tIndex: 0, transition: { actions: [], guards: [] }, ivkOutputKey: undefined, },
             {
               firedIn: '/a/a4/a4b/a4ba',
               leaves: ['/a/a4/a4b/a4ba'],
               tIndex: 0,
               transition: { to: '/d', fullTo: '/d', actions: [], guards: [] },
+              ivkOutputKey: undefined,
             },
           ],
           ['/a'],
         ),
       ).toEqual([
-        { lca: undefined, from: ['/a/a3/a3a'], tIndex: 0, transition: { actions: [], guards: [] } },
-        { lca: '', from: ['/a/a1/a1a'], tIndex: 0, transition: { to: '/b', fullTo: '/b', actions: [], guards: [] } },
+        { lca: undefined, from: ['/a/a3/a3a'], tIndex: 0, transition: { actions: [], guards: [] }, ivkOutputKey: undefined, },
+        { lca: '', from: ['/a/a1/a1a'], tIndex: 0, transition: { to: '/b', fullTo: '/b', actions: [], guards: [] }, ivkOutputKey: undefined, },
       ])
     })
 
@@ -2397,43 +2466,49 @@ describe('runtime_step.core', () => {
               leaves: ['/a/a1/a1c'],
               tIndex: 0,
               transition: { to: '/a/a1/a1b', fullTo: '/a/a1/a1b', actions: [], guards: [] },
+              ivkOutputKey: undefined,
             },
             {
               firedIn: '/a/a2/a2a/a2a1/a2a1a',
               leaves: ['/a/a2/a2a/a2a1/a2a1a'],
               tIndex: 0,
               transition: { to: '/a/a2/a2a/a2a1/a2a1b', fullTo: '/a/a2/a2a/a2a1/a2a1b', actions: [], guards: [] },
+              ivkOutputKey: undefined,
             },
             {
               firedIn: '/a/a2/a2a/a2a2/a2a2b',
               leaves: ['/a/a2/a2a/a2a2/a2a2b'],
               tIndex: 0,
               transition: { to: '/a/a2/a2a/a2a2/a2a2c', fullTo: '/a/a2/a2a/a2a2/a2a2c', actions: [], guards: [] },
+              ivkOutputKey: undefined,
             },
             {
               firedIn: '/a/a3/a3b',
               leaves: ['/a/a3/a3b'],
               tIndex: 0,
               transition: { to: '/a/a3/a3e', fullTo: '/a/a3/a3e', actions: [], guards: [] },
+              ivkOutputKey: undefined,
             },
           ],
           ['/a/a2/a2a', '/a'],
         ),
       ).toEqual([
-        { lca: '/a/a1', from: '/a/a1', tIndex: 0, transition: { to: '/a/a1/a1b', fullTo: '/a/a1/a1b', actions: [], guards: [] } },
+        { lca: '/a/a1', from: '/a/a1', tIndex: 0, transition: { to: '/a/a1/a1b', fullTo: '/a/a1/a1b', actions: [], guards: [] }, ivkOutputKey: undefined, },
         {
           lca: '/a/a2/a2a/a2a1',
           from: '/a/a2/a2a/a2a1',
           tIndex: 0,
           transition: { to: '/a/a2/a2a/a2a1/a2a1b', fullTo: '/a/a2/a2a/a2a1/a2a1b', actions: [], guards: [] },
+          ivkOutputKey: undefined,
         },
         {
           lca: '/a/a2/a2a/a2a2',
           from: '/a/a2/a2a/a2a2',
           tIndex: 0,
           transition: { to: '/a/a2/a2a/a2a2/a2a2c', fullTo: '/a/a2/a2a/a2a2/a2a2c', actions: [], guards: [] },
+          ivkOutputKey: undefined,
         },
-        { lca: '/a/a3', from: '/a/a3', tIndex: 0, transition: { to: '/a/a3/a3e', fullTo: '/a/a3/a3e', actions: [], guards: [] } },
+        { lca: '/a/a3', from: '/a/a3', tIndex: 0, transition: { to: '/a/a3/a3e', fullTo: '/a/a3/a3e', actions: [], guards: [] }, ivkOutputKey: undefined, },
       ])
     })
 
@@ -2446,32 +2521,36 @@ describe('runtime_step.core', () => {
               leaves: ['/a/a1/a1c'],
               tIndex: 0,
               transition: { to: '/a/a1/a1b', fullTo: '/a/a1/a1b', actions: [], guards: [] },
+              ivkOutputKey: undefined,
             },
             {
               firedIn: '/a/a2/a2a/a2a1/a2a1a',
               leaves: ['/a/a2/a2a/a2a1/a2a1a'],
               tIndex: 0,
               transition: { to: '/a/a2/a2a/a2a1/a2a1b', fullTo: '/a/a2/a2a/a2a1/a2a1b', actions: [], guards: [] },
+              ivkOutputKey: undefined,
             },
             {
               firedIn: '/a/a2/a2a/a2a2/a2a2b',
               leaves: ['/a/a2/a2a/a2a2/a2a2b'],
               tIndex: 0,
               transition: { to: '/a/a2/a2b', fullTo: '/a/a2/a2b', actions: [], guards: [] },
+              ivkOutputKey: undefined,
             },
             {
               firedIn: '/a/a3/a3b',
               leaves: ['/a/a3/a3b'],
               tIndex: 0,
               transition: { to: '/a/a3/a3e', fullTo: '/a/a3/a3e', actions: [], guards: [] },
+              ivkOutputKey: undefined,
             },
           ],
           ['/a/a2/a2a', '/a'],
         ),
       ).toEqual([
-        { lca: '/a/a2', from: '/a/a2', tIndex: 0, transition: { to: '/a/a2/a2b', fullTo: '/a/a2/a2b', actions: [], guards: [] } },
-        { lca: '/a/a1', from: '/a/a1', tIndex: 0, transition: { to: '/a/a1/a1b', fullTo: '/a/a1/a1b', actions: [], guards: [] } },
-        { lca: '/a/a3', from: '/a/a3', tIndex: 0, transition: { to: '/a/a3/a3e', fullTo: '/a/a3/a3e', actions: [], guards: [] } },
+        { lca: '/a/a2', from: '/a/a2', tIndex: 0, transition: { to: '/a/a2/a2b', fullTo: '/a/a2/a2b', actions: [], guards: [] }, ivkOutputKey: undefined, },
+        { lca: '/a/a1', from: '/a/a1', tIndex: 0, transition: { to: '/a/a1/a1b', fullTo: '/a/a1/a1b', actions: [], guards: [] }, ivkOutputKey: undefined, },
+        { lca: '/a/a3', from: '/a/a3', tIndex: 0, transition: { to: '/a/a3/a3e', fullTo: '/a/a3/a3e', actions: [], guards: [] }, ivkOutputKey: undefined, },
       ])
     })
 
@@ -2479,39 +2558,43 @@ describe('runtime_step.core', () => {
       expect(
         x_removeConflictedTransitions(
           [
-            { firedIn: '/a/a1/a1c', leaves: ['/a/a1/a1c'], tIndex: 0, transition: { actions: [], guards: [] } },
+            { firedIn: '/a/a1/a1c', leaves: ['/a/a1/a1c'], tIndex: 0, transition: { actions: [], guards: [] }, ivkOutputKey: undefined, },
             {
               firedIn: '/a/a2/a2a/a2a1/a2a1a',
               leaves: ['/a/a2/a2a/a2a1/a2a1a'],
               tIndex: 0,
               transition: { to: '/a/a2/a2a/a2a1/a2a1b', fullTo: '/a/a2/a2a/a2a1/a2a1b', actions: [], guards: [] },
+              ivkOutputKey: undefined,
             },
             {
               firedIn: '/a/a2/a2a/a2a2/a2a2b',
               leaves: ['/a/a2/a2a/a2a2/a2a2b'],
               tIndex: 0,
               transition: { to: '/b', fullTo: '/b', actions: [], guards: [] },
+              ivkOutputKey: undefined,
             },
             {
               firedIn: '/a/a3/a3b',
               leaves: ['/a/a3/a3b'],
               tIndex: 0,
               transition: { to: '/a/a3/a3e', fullTo: '/a/a3/a3e', actions: [], guards: [] },
+              ivkOutputKey: undefined,
             },
             {
               firedIn: '/a/a4/a4a',
               leaves: ['/a/a4/a4a'],
               tIndex: 0,
               transition: { to: '/c', fullTo: '/c', actions: [], guards: [] },
+              ivkOutputKey: undefined,
             },
-            { firedIn: '/a/a5/a5a', leaves: ['/a/a5/a5a'], tIndex: 0, transition: { actions: [], guards: [] } },
+            { firedIn: '/a/a5/a5a', leaves: ['/a/a5/a5a'], tIndex: 0, transition: { actions: [], guards: [] }, ivkOutputKey: undefined, },
           ],
           ['/a/a2/a2a', '/a'],
         ),
       ).toEqual([
-        { from: ['/a/a1/a1c'], tIndex: 0, transition: { actions: [], guards: [] } },
-        { from: ['/a/a5/a5a'], tIndex: 0, transition: { actions: [], guards: [] } },
-        { lca: '', from: ['/a/a2/a2a/a2a2/a2a2b'], tIndex: 0, transition: { to: '/b', fullTo: '/b', actions: [], guards: [] } },
+        { from: ['/a/a1/a1c'], tIndex: 0, transition: { actions: [], guards: [] }, ivkOutputKey: undefined, },
+        { from: ['/a/a5/a5a'], tIndex: 0, transition: { actions: [], guards: [] }, ivkOutputKey: undefined, },
+        { lca: '', from: ['/a/a2/a2a/a2a2/a2a2b'], tIndex: 0, transition: { to: '/b', fullTo: '/b', actions: [], guards: [] }, ivkOutputKey: undefined, },
       ])
     })
 
@@ -2525,12 +2608,14 @@ describe('runtime_step.core', () => {
                 leaves: ['/a/aa/aa1/aa1a/aa1a1/aa1a1a'],
                 tIndex: 0,
                 transition: { to: '', fullTo: '/a/aa/aa1/aa1a/aa1a1/aa1a1b', actions: [], guards: [] },
+                ivkOutputKey: undefined,
               },
               {
                 firedIn: '',
                 leaves: ['/a/aa/aa1/aa1a/aa1a2/aa1a2a'],
                 tIndex: 0,
                 transition: { to: '', fullTo: '/a/aa/aa1/aa1a/aa1a2/aa1a2b', actions: [], guards: [] },
+                ivkOutputKey: undefined,
               },
             ],
             ['/a/aa/aa1/aa1a', '/a/aa/aa2/aa2a', '/a/ab/abb', '/a/aa'],
@@ -2541,12 +2626,14 @@ describe('runtime_step.core', () => {
             from: '/a/aa/aa1/aa1a/aa1a1',
             tIndex: 0,
             transition: { to: '', fullTo: '/a/aa/aa1/aa1a/aa1a1/aa1a1b', actions: [], guards: [] },
+            ivkOutputKey: undefined,
           },
           {
             lca: '/a/aa/aa1/aa1a/aa1a2',
             from: '/a/aa/aa1/aa1a/aa1a2',
             tIndex: 0,
             transition: { to: '', fullTo: '/a/aa/aa1/aa1a/aa1a2/aa1a2b', actions: [], guards: [] },
+            ivkOutputKey: undefined,
           },
         ])
       })
@@ -2560,18 +2647,20 @@ describe('runtime_step.core', () => {
                 leaves: ['/a/aa/aa1/aa1a/aa1a1/aa1a1a'],
                 tIndex: 0,
                 transition: { to: '', fullTo: '/a/aa/aa1/aa1a/aa1a1/aa1a1b', actions: [], guards: [] },
+                ivkOutputKey: undefined,
               },
               {
                 firedIn: '',
                 leaves: ['/a/aa/aa1/aa1a/aa1a2/aa1a2a'],
                 tIndex: 0,
                 transition: { to: '', fullTo: '/a/aa/aa1/aa1b', actions: [], guards: [] },
+                ivkOutputKey: undefined,
               },
             ],
             ['/a/aa/aa1/aa1a', '/a/aa/aa2/aa2a', '/a/ab/abb', '/a/aa'],
           ),
         ).toEqual([
-          { lca: '/a/aa/aa1', from: '/a/aa/aa1', tIndex: 0, transition: { to: '', fullTo: '/a/aa/aa1/aa1b', actions: [], guards: [] } },
+          { lca: '/a/aa/aa1', from: '/a/aa/aa1', tIndex: 0, transition: { to: '', fullTo: '/a/aa/aa1/aa1b', actions: [], guards: [] }, ivkOutputKey: undefined, },
         ])
       })
 
@@ -2584,23 +2673,26 @@ describe('runtime_step.core', () => {
                 leaves: ['/a/aa/aa1/aa1a/aa1a1/aa1a1a'],
                 tIndex: 0,
                 transition: { to: '', fullTo: '/a/aa/aa1/aa1a/aa1a1/aa1a1b', actions: [], guards: [] },
+                ivkOutputKey: undefined,
               },
               {
                 firedIn: '',
                 leaves: ['/a/aa/aa1/aa1a/aa1a2/aa1a2a'],
                 tIndex: 0,
                 transition: { to: '', fullTo: '/a/aa/aa1/aa1b', actions: [], guards: [] },
+                ivkOutputKey: undefined,
               },
               {
                 firedIn: '',
                 leaves: ['/a/aa/aa2/aa2b'],
                 tIndex: 0,
                 transition: { to: '', fullTo: '/a/ab', actions: [], guards: [] },
+                ivkOutputKey: undefined,
               },
             ],
             ['/a/aa/aa1/aa1a', '/a/aa/aa2/aa2a', '/a/ab/abb', '/a/aa'],
           ),
-        ).toEqual([{ lca: '/a', from: '/a', tIndex: 0, transition: { to: '', fullTo: '/a/ab', actions: [], guards: [] } }])
+        ).toEqual([{ lca: '/a', from: '/a', tIndex: 0, transition: { to: '', fullTo: '/a/ab', actions: [], guards: [] }, ivkOutputKey: undefined, }])
       })
     })
   })
