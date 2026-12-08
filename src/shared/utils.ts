@@ -77,5 +77,16 @@ export function splitStPath(statePath: string) {
   if (statePath[0] !== '/') {
     throw new Error(`path must start with '/': "${statePath}"`)
   }
-  return statePath.slice(1).split(ST_DELIM)
+  const ret = statePath.slice(1).split(ST_DELIM)
+  if (!isVirtualState(statePath)) {
+    return ret
+  }
+  const qRet = ret.slice(0, -2)
+  qRet[qRet.length - 1] += ST_DELIM + ret[ret.length - 2] + ST_DELIM
+  return qRet
+}
+
+// '.../:virtual:/' という形式
+export function isVirtualState(state: string) {
+  return state.endsWith(ST_DELIM)
 }

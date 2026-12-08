@@ -370,6 +370,7 @@ idle 内で LOGIN_SUCCESS を受け取ると、定義に従い "loggedIn" ステ
 
 - `makeMachine(config, states): Machine` - マシンを作る。
 - `makeRuntime(machine, option?): Runtime` - マシンを実際に動かすランタイムを作る。
+- `runMachine(machine, option?): Runtime` - ランタイムを作り start させた状態で返す。
 
 
 ### 予約されているイベントタイプ
@@ -415,7 +416,7 @@ idle 内で LOGIN_SUCCESS を受け取ると、定義に従い "loggedIn" ステ
 - `guards?: Record<string, (args: CommonArgs, params: unknown)=>boolean>`
   - 遷移時に各アクションを実行するかどうかの判定に使われる関数を登録する。ここに登録した guard は名前でアクセスできるようになる。
   - 第二引数 params に型を指定すると呼び出された時に任意の値を追加で受け取ることができる。params を設定した guard を呼ぶときには文字列の代わりにキーにガード名、値に params の値か、paramsの値を返す関数を指定したオブジェクト`{[guardName:string]: ParamsValueOrFn}`を代わりに使う。
-- `actions?: Record<string, (arg: {context, c, event, e, input, update, emit}, params: unknown)=>unknown>`
+- `actions?: Record<string, (arg: {context, c, event, e, input, update, emit, invokeOutput}, params: unknown)=>unknown>`
   - 遷移時に実行するアクション関数を登録する。ここに登録した action は名前でアクセスできるようになる。
   - 第二引数 params に型を指定すると呼び出された時に任意の値を追加で受け取ることができる。params を設定した action を呼ぶときには文字列の代わりにキーにアクション名、値に params の値か、paramsの値を返す関数を指定したオブジェクト`{[actionName:string]: ParamsValueOrFn}`を代わりに使う。
 - `services?: Record<string, AnyMachine | ServiceFn>`
@@ -479,13 +480,19 @@ idle 内で LOGIN_SUCCESS を受け取ると、定義に従い "loggedIn" ステ
   - すべての Region が最終状態になったとき、親に `':childDone:'` イベントが設定されているならそれが発火する。
     - Region の子ステートに final が設定され、戻り値が設定されている場合、`':childDone:'` イベントの `output` は Region 名をキー、final の戻り値を値にした辞書が設定される。final に戻り値が設定されていなければその Region のプロパティは設定されない。
   - NOTE: この parallel の API は気に入っていないので将来的に変更される可能性がある。
-- `invoke(service, config?, ...events)`
-  - そのステートに入ったとき、そのステートが final でないなら service 引数に指定された関数やマシンを起動させる。
+- `invoke(service, config?, ...events, stateDefinition?)`
+  - そのステートに入ったとき、そのステートが final でないなら `service` 引数に指定された関数やマシンを起動させる。
     - そのステートに final が設定されている場合、invoke は無視される。
     - 1つのステートにつき複数の invoke を指定することもできる。
-  - `':done:'` と `':error:'` イベントが提供されている。`on(':done:', ...)` や `on(':error:', ...)` の形式で、events 引数に指定すると、サービスが正常終了時かエラー終了時に処理を実行できる。
-  - invoke されたサービスはそのステートを抜けるときに停止させられる。その場合は `':done:'` イベントは発火しない。
-  - 複数 invoke したサービスが同時に親の遷移イベントを起動させた場合、競合し、一番最初に処理されたイベント以外は処理されない。
+  - 可変長の `...events` 引数には `on(...)` 形式でイベントを設定できる。サービスから emit されたイベントを受け取ったり、終了時やエラー時の処理を指定できる。
+    - サービス終了時やエラー時の特別なイベント名として `':done:'` と `':error:'` がシステムから提供されている。
+      - 何らかの理由でサービスが終了する前にステートを遷移すると、 invoke されているサービスは停止される。その場合、`:done:` は発火しない。
+    - それ以外の名前のイベントを `on(...)` で指定すると、サービスが emit したイベントを監視しそれに反応して処理を実行できる。
+    - 複数 invoke したサービスの `:done:` で親の遷移イベントを起動させた場合、競合し、一番最初に `:done:` が発火したイベントだけが処理される。
+  - 引数 `stateDefinition` は配列であり、内部に `on(...)` `entryHook(..)` `exitHook(...)` `subState(...)` `parallel(...)` を定義することができる。
+    - これらには invoke 処理が終了し、 `:done:` イベントが発火した後に処理が移り、そのステートの定義として扱われる。これが定義されている場合、他の invoke や invoke の外側にステートの定義を記述することはできない。
+    - この中では関数内で `invokeOutput` プロパティを参照することができる。`invokeOutput` にはその invoke の出力が保存されており、そのステートを抜けるまで参照することができる。
+
   - 引数 `service`
     - service 引数には直接マシンや関数を指定することも、 makeMachine の MachineConfig の services で登録したサービス名を指定することもできる。
     - 関数をリテラルで指定する場合、その関数が引数を受け取るように定義すると型推論が上手く効かなくなるので、その場合は関数を `defServiceFn` 関数でラップしたうえで関数の引数に型を指定して定義すること。
@@ -511,6 +518,7 @@ idle 内で LOGIN_SUCCESS を受け取ると、定義に従い "loggedIn" ステ
       - これが指定されているとき、`snapshot._children` では `${serviceName}:${subKey}` というキーで登録されてサービスが起動される。
       - これが指定されているとき、 `sendTo` ではサブキーも同時に指定しないと送信できなくなる。
   - 引数 `...events`
+    - 可変長引数であり、`on(...)` 形式の引数を複数指定できる。
     - `on` 関数を用いてそのサービス内で起こるイベントにフックした処理を設定することができる。組み込みで用意されているイベントの他に、そのサービス内から `emit` を使って発行されたイベントにフックすることもできる。
     - 組み込みで用意されているイベントの型は以下である:
       - `{type: ':done:', output: unknown}`
@@ -518,6 +526,12 @@ idle 内で LOGIN_SUCCESS を受け取ると、定義に従い "loggedIn" ステ
         - output にはそのサービスが関数であるときにはAwaited された戻り値が、マシンであるときには output 関数が返す戻り値が設定される。
       - `{type: ':error:', error: unknown}`
         - そのサービスが異常終了した時に発行される。
+  - 引数 `stateDefinition`
+    - オプショナルな配列引数であり、内部に `on(...)` `entryHook(..)` `exitHook(...)` `subState(...)` `parallel(...)` を定義することができる。
+    - これが定義されている場合、 invoke の外側やこのステート内の他の invoke 内に stateDefinition を定義することはできない。
+    - これが定義されていると、invoke 処理が完了するまで待機状態になり、state 名はその末尾に `:PENDING` が付いたもので表される。
+      - invoke処理が完了し `:done:` イベント発火後、`stateDefinition` 内に処理が移り、ここで定義された関数内では `invokeOutput` プロパティから invoke の出力を参照することができる。これはこのステートを抜けるまで参照できる。
+    - あるステート内でのみ参照したい値を用意したいときや、非同期で値を求めたいがそのための専用の状態を用意したくないときに使うとよい。
 
 #### makeMachine > 関数に渡される引数
 
@@ -533,6 +547,8 @@ idle 内で LOGIN_SUCCESS を受け取ると、定義に従い "loggedIn" ステ
   - `e` - event のショートハンド。使用頻度が高いので怠惰のために用意しただけで event と内容は同じ。
   - `input` - マシンランタイム作成時に input オプションから与えられた値。基本的に静的なデータであるべきで、マシン内で更新するべきではない。作成時に一度与えられるだけの値の割にはライフサイクルを通じてずっと参照することができる。
     - input に副作用をもたらす関数を渡してマシン内部で実行するという使い方もできるが、どちらかというと、副作用は emit を通じて行われるべきである。
+  - `invokeOutput`
+    - `invoke` 関数内の、stateDefinition 引数内の処理でのみ有効。invoke の出力をこのプロパティを介して参照することができる。
 
 参考までに、この種の関数には以下のものがある:
 - makeMachine の MachineConfig.output, guard, actionsやguards の params, invoke の input, final
@@ -563,7 +579,7 @@ entryHook や exitHook や on で使うことができる ActionFn の第一引�
 - `enqueue`
 - `enqueue: (type: string, params?: ParamsValue | ((args: CommonArgs)=>ParamValue)) => void`
 - `enqueue: (type: {[guardName: string]: ParamsValueOrFn}) => void`
-- `enqueue: (fn: (args: {context, c, event, e, input, update, emit})=>void) => void`
+- `enqueue: (fn: (args: {context, c, event, e, input, update, emit, invokeOutput})=>void) => void`
   - check と組み合わせることで実行するアクションを動的に組み立てることができる。enqueue に与えられたアクションはすぐに実行されるのではなく実行が予約され、現在のアクションを抜けた後に enqueue された順に実行が開始される。
   - type に action名を指定するか、パラメーター付きのアクションをオブジェクトで指定するほかに、関数のリテラルを直接渡すこともできる。
     - 外側の関数内や直前の enqueue で update を実行した場合、外側の context は更新反映前の古い context になるので、context を使うのなら enqueue の内側の関数に渡される引数の context を参照する必要がある。
@@ -580,6 +596,15 @@ entryHook や exitHook や on で使うことができる ActionFn の第一引�
   - `input?: () => I`
     - ランタイム作成時にマシンの input に設定される値を返す関数。この値は initContext でも使うことができ、マシンのあらゆる文脈から参照することができる。
     - あくまで参照用の値として使い、マシン側からこの値を変更するのは避けるべきである。
+
+
+### `runMachine<M extends AnyMachine>(machine: M, options?: RuntimeOptions & { onPreStart?: (runtime: Runtime<M>) => void }): Runtime`
+
+ランタイムを作り、 .start させた状態で返すショートハンド。追加のオプション `onPreStart` を持つ。
+
+- `onPreStart?` - ランタイムが .start させる直前に実行されるフック関数。
+  - ランタイムの `.onEmitted` や `.subscribe` を実行するのに使うとよい。
+
 
 Runtime は以下のメンバーを持つ:
 

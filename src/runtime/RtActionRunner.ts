@@ -22,13 +22,11 @@ import type { RuntimeOutbound } from './r.types'
 import { resolveActionElement, resolveGuardElement, runtimeUtils } from './runtime_utils'
 
 
-function o_evalActionParams<C extends MContext, Ex extends SendableEvent, I>(
-  param: unknown | ((arg: FnBaseParams<C, Ex, I>[0]) => unknown),
-  context: C,
-  event: Ex,
-  input: I,
+function o_evalActionParams<C extends MContext, Ex extends SendableEvent, I, Oi>(
+  param: unknown | ((arg: FnBaseParams<C, Ex, I, Oi>[0]) => unknown),
+  makeFnBaseParam: () => FnBaseParams<C, Ex, I, Oi>[0]
 ) {
-  return typeof param !== 'function' ? param : param(runtimeUtils.makeFnBaseParam(context, event, input))
+  return typeof param !== 'function' ? param : param(makeFnBaseParam())
 }
 
 
@@ -50,6 +48,8 @@ export class RtActionRunner<
     fn: (...arg: LimitedActionFnParams<C, Ex, I, EM, E>) => unknown
     params: any
   }[] = []
+  #invokeOutput: any
+  #tapped = false
   #isProcessingQueue = false
 
   constructor(
@@ -68,20 +68,44 @@ export class RtActionRunner<
     this.#shouldUpdateFnBaseParam = true
   }
 
-  #_makeFnBaseParam() {
+  tapInvokeOutput(ivkOutputKey: string | undefined) {
+    const { rtOutbound: { ivkOutputs } } = this
+    this.#invokeOutput = ivkOutputs[ivkOutputKey || '']
+    this.#tapped = true
+  }
+
+  untapInvokeOutput() {
+    this.#invokeOutput = undefined
+    this.#tapped = false
+  }
+
+  #_makeFnBaseParamWithoutIvkOutput(setInvokeOutput = false) {
     if (this.#shouldUpdateFnBaseParam) {
       const { context, event, input } = this
       this.#savedFnBaseParam = runtimeUtils.makeFnBaseParam(context, event, input)
       this.#shouldUpdateFnBaseParam = false
     }
+    if (setInvokeOutput) {
+      if (!this.#tapped) throw new Error(`Internal error: must be tapped.`)
+      this.#savedFnBaseParam!.invokeOutput = this.#invokeOutput
+    }
     return this.#savedFnBaseParam!
   }
-  makeFnBaseParam = this.#_makeFnBaseParam.bind(this)
+  makeFnBaseParamWithoutIvkOutput = this.#_makeFnBaseParamWithoutIvkOutput.bind(this)
 
-  execAction(
-    transitionAction: NormalizedAction<C, Ex, I, EM, G, A, S>,
+  #_makeFnBaseParamWithIvkKey(ivkOutputKey: string | undefined) {
+    const { rtOutbound: { ivkOutputs } } = this
+    const ret = this.makeFnBaseParamWithoutIvkOutput()
+    ret.invokeOutput = ivkOutputs[ivkOutputKey || '']
+    return ret
+  }
+  makeFnBaseParamWithIvkKey = this.#_makeFnBaseParamWithIvkKey.bind(this)
+
+  execAction<Oi = any>(
+    transitionAction: NormalizedAction<C, Ex, I, EM, Oi, G, A, S>,
   ) {
-    const actionAndParams = resolveActionElement<C, Ex, I, EM, ActionFnParams<C, Ex, I, EM, G, A, S>[0]>(
+    if (!this.#tapped) throw new Error(`Internal error: must be tapped.`)
+    const actionAndParams = resolveActionElement<C, Ex, I, EM, ActionFnParams<C, Ex, I, EM, Oi, G, A, S>[0]>(
       transitionAction,
       this.machineActions,
     )
@@ -93,17 +117,18 @@ export class RtActionRunner<
         event,
         e: event,
         input,
+        invokeOutput: this.#invokeOutput,
         update: this.#update,
         sendTo: this.#sendTo as SendToFn<S>,
         emit,
-        check: this.#check as CheckFn<C, Ex, I, G>,
-        enqueue: this.#enqueue as EnqueueFn<C, Ex, I, EM, A>,
+        check: this.#check as CheckFn<C, Ex, I, Oi, G>,
+        enqueue: this.#enqueue as EnqueueFn<C, Ex, I, EM, Oi, A>,
       })
     } else {
       const [fn, params] = actionAndParams
       fn(
-        { context, c: context, event, e: event, input, update: this.#update, emit },
-        o_evalActionParams(params, context, event, input),
+        { context, c: context, event, e: event, input, invokeOutput: this.#invokeOutput, update: this.#update, emit },
+        o_evalActionParams(params, this.makeFnBaseParamWithoutIvkOutput),
       )
     }
     this.#applyUpdate()
@@ -112,6 +137,7 @@ export class RtActionRunner<
   processQueue() {
     const { event, input, emit } = this
     const update = this.#update
+    const invokeOutput = this.#invokeOutput
 
     // enqueue 中で enqueue したら警告する
     this.#isProcessingQueue = true
@@ -119,8 +145,8 @@ export class RtActionRunner<
       for (const { fn, params } of this.#enqActions) {
         const { context } = this
         fn(
-          { context, c: context, event, e: event, input, update, emit },
-          o_evalActionParams(params, context, event, input),
+          { context, c: context, event, e: event, input, update, emit, invokeOutput, },
+          o_evalActionParams(params, this.makeFnBaseParamWithoutIvkOutput),
         )
         this.#applyUpdate()
       }
@@ -164,13 +190,12 @@ export class RtActionRunner<
     type:
       | Gk
       | Values<{
-        [K in keyof G & string as unknown extends G[K] ? never : K]: { [K2 in K]: ParamsInput<G[K], C, Ex, I> }
+        [K in keyof G & string as unknown extends G[K] ? never : K]: { [K2 in K]: ParamsInput<G[K], C, Ex, I, any> }
       }>,
-    ...args: ParamsInputArgsOf<G, Gk, C, Ex, I>
+    ...args: ParamsInputArgsOf<G, Gk, C, Ex, I, any>
   ) {
-    const { machineGuards, context, event, input } = this
-    const [fn, params] = resolveGuardElement<C, Ex, I>(type, machineGuards, args?.[0])
-    const fnBaseParam = runtimeUtils.makeFnBaseParam<C, Ex, I>(context, event, input)
+    const [fn, params] = resolveGuardElement<C, Ex, I>(type, this.machineGuards, args?.[0])
+    const fnBaseParam = this.makeFnBaseParamWithoutIvkOutput()
     return fn(fnBaseParam, typeof params !== 'function' ? params : params(fnBaseParam))
   }
   #check = this.#_check.bind(this)
@@ -191,10 +216,10 @@ export class RtActionRunner<
     type:
       | Ak
       | Values<{
-        [K in keyof A & string as unknown extends A[K] ? never : K]: { [K2 in K]: ParamsInput<A[K], C, Ex, I> }
+        [K in keyof A & string as unknown extends A[K] ? never : K]: { [K2 in K]: ParamsInput<A[K], C, Ex, I, any> }
       }>
       | ((arg: LimitedActionFnParams<C, Ex, I, EM, E>[0]) => unknown),
-    ...args: ParamsInputArgsOf<A, Ak, C, Ex, I>
+    ...args: ParamsInputArgsOf<A, Ak, C, Ex, I, any>
   ) {
     if (this.#isProcessingQueue) {
       throw new Error(`RT"${this.rtOutbound.id}"> Nested enqueue operations are not supported.`)

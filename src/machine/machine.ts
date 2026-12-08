@@ -44,7 +44,7 @@ import type {
   StateName,
   TopLvStDefItem,
 } from './m.types'
-import { EntrySymbol, ExitSymbol, InvokeSymbol, MachineSymbol, ParallelSymbol, SubStatesSymbol } from './m.types'
+import { EntrySymbol, ExitSymbol, InvokeSymbol, MachineSymbol, ParallelSymbol, ResolvedSymbol, SubStatesSymbol } from './m.types'
 
 type X_HiddenImpl = any & { __brand: 'HiddenImpl' }
 type X_DefTypeRefluxer<
@@ -52,10 +52,11 @@ type X_DefTypeRefluxer<
   E extends SendableEvent,
   I, // Input
   EM extends EmittableEvent,
+  Oi,
   G extends Record<string, Placeholder>,
   A extends Record<string, Placeholder>,
   S extends ServiceRecord = ServiceRecord,
-  Eb extends BuiltinEType = BuiltinEType,
+  Eb extends BuiltinEType = BuiltinEType, // on 内で BuiltinEType を使わせないならnever を渡す (InvocationEvents)
   Ret = unknown,
 > = () => Ret
 
@@ -92,54 +93,57 @@ type X_ImplKeys<IpR extends Record<string, Placeholder>> = Values<{
   [K in keyof IpR]: unknown extends IpR[K] ? K : never
 }>
 
-type Guard<C extends MContext, Ex extends SendableEvent, I, G extends Record<string, Placeholder>> =
+type Guard<C extends MContext, Ex extends SendableEvent, I, Oi, G extends Record<string, Placeholder>> =
   | Expand<X_ImplKeys<G>>
-  | Values<{ [K in keyof G & string as unknown extends G[K] ? never : K]: { [K2 in K]: ParamsInput<G[K], C, Ex, I> } }> // { [guardName: string]: Params }
-  | ((arg: FnBaseParams<C, Ex, I>[0]) => boolean)
+  | Values<{ [K in keyof G & string as unknown extends G[K] ? never : K]: { [K2 in K]: ParamsInput<G[K], C, Ex, I, Oi> } }> // { [guardName: string]: Params }
+  | ((arg: FnBaseParams<C, Ex, I, Oi>[0]) => boolean)
 
 type Action<
   C extends MContext,
   Ex extends SendableEvent,
   I,
   EM extends EmittableEvent,
+  Oi,
   G extends Record<string, Placeholder>,
   A extends Record<string, Placeholder>,
   S extends ServiceRecord,
 > =
   | Expand<X_ImplKeys<A>>
-  | Values<{ [K in keyof A & string as unknown extends A[K] ? never : K]: { [K2 in K]: ParamsInput<A[K], C, Ex, I> } }> // { [actionName: string]: Params }
-  | ((arg: ActionFnParams<C, Ex, I, EM, G, A, S>[0]) => unknown)
+  | Values<{ [K in keyof A & string as unknown extends A[K] ? never : K]: { [K2 in K]: ParamsInput<A[K], C, Ex, I, Oi> } }> // { [actionName: string]: Params }
+  | ((arg: ActionFnParams<C, Ex, I, EM, Oi, G, A, S>[0]) => unknown)
 
 type StDefMetaInfo<C extends MContext, E extends SendableEvent, I> = {
-  final?: boolean | ((args: FnBaseParams<C, E, I>[0]) => unknown)
+  final?: boolean | ((args: FnBaseParams<C, E, I, unknown>[0]) => unknown)
 }
 
-type StDefCoreItem<
+type StDefHookItem<
   C extends MContext,
   E extends SendableEvent,
   I,
   EM extends EmittableEvent,
+  Oi,
   G extends Record<string, Placeholder>,
   A extends Record<string, Placeholder>,
   S extends ServiceRecord,
 > =
-  | StDefMetaInfo<C, E, I>
-  | readonly [E['type'] | BuiltinEType, X_DefTypeRefluxer<C, E, I, EM, G, A, S>, X_HiddenImpl] // on
-  | readonly [typeof EntrySymbol, X_DefTypeRefluxer<C, E, I, EM, G, A, S>, null, X_HiddenImpl] // entryHook
-  | readonly [typeof ExitSymbol, X_DefTypeRefluxer<C, E, I, EM, G, A, S>, null, X_HiddenImpl] // exitHook
+  | readonly [E['type'] | BuiltinEType, X_DefTypeRefluxer<C, E, I, EM, Oi, G, A, S>, X_HiddenImpl] // on
+  | readonly [typeof EntrySymbol, X_DefTypeRefluxer<C, E, I, EM, Oi, G, A, S>, null, X_HiddenImpl] // entryHook
+  | readonly [typeof ExitSymbol, X_DefTypeRefluxer<C, E, I, EM, Oi, G, A, S>, null, X_HiddenImpl] // exitHook
 
 type StateDefinition<
   C extends MContext,
   E extends SendableEvent,
   I,
   EM extends EmittableEvent,
+  Oi,
   G extends Record<string, Placeholder>,
   A extends Record<string, Placeholder>,
   S extends ServiceRecord,
 > = null | Array<
-  | StDefCoreItem<C, E, I, EM, G, A, S>
-  | readonly [X_DefTypeRefluxer<C, E, I, EM, G, A, S, BuiltinEType, any>, unknown] // subStates|parallel
-  | readonly [typeof InvokeSymbol, X_DefTypeRefluxer<C, E, I, EM, G, A, S, never>, null, unknown, any, any] // invoke
+  | StDefMetaInfo<C, E, I>
+  | StDefHookItem<C, E, I, EM, Oi, G, A, S>
+  | readonly [X_DefTypeRefluxer<C, E, I, EM, Oi, G, A, S, BuiltinEType, any>, unknown] // subStates|parallel
+  | ([Oi] extends [never] ? readonly [typeof InvokeSymbol, X_DefTypeRefluxer<C, E, I, EM, any, G, A, S, never>, null, unknown, any, any, any] : never) // invoke
 >
 
 function entryHook<
@@ -147,11 +151,12 @@ function entryHook<
   E extends SendableEvent,
   I,
   EM extends EmittableEvent,
+  Oi,
   const G extends Record<string, Placeholder>,
   const A extends Record<string, Placeholder>,
   S extends ServiceRecord,
->(...actions: Array<Action<C, E, I, EM, G, A, S>>) {
-  return [EntrySymbol, (() => null) as X_DefTypeRefluxer<C, E, I, EM, G, A, S>, null, actions] as const // StDefItems
+>(...actions: Array<Action<C, E, I, EM, Oi, G, A, S>>) {
+  return [EntrySymbol, (() => null) as X_DefTypeRefluxer<C, E, I, EM, Oi, G, A, S>, null, actions] as const // StDefItems
 }
 
 function exitHook<
@@ -159,11 +164,12 @@ function exitHook<
   E extends SendableEvent,
   I,
   EM extends EmittableEvent,
+  Oi,
   const G extends Record<string, Placeholder>,
   const A extends Record<string, Placeholder>,
   S extends ServiceRecord,
->(...actions: Array<Action<C, E, I, EM, G, A, S>>) {
-  return [ExitSymbol, (() => null) as X_DefTypeRefluxer<C, E, I, EM, G, A, S>, null, actions] as const // StDefItems
+>(...actions: Array<Action<C, E, I, EM, Oi, G, A, S>>) {
+  return [ExitSymbol, (() => null) as X_DefTypeRefluxer<C, E, I, EM, Oi, G, A, S>, null, actions] as const // StDefItems
 }
 
 type O_ExtractEvent<E extends SendableEvent, Et extends E['type']> = Et extends ChildDoneEBody['type']
@@ -181,13 +187,14 @@ type O_Transition<
   Ex extends SendableEvent,
   I,
   EM extends EmittableEvent,
+  Oi,
   G extends Record<string, Placeholder>,
   A extends Record<string, Placeholder>,
   S extends ServiceRecord,
 > = {
   to?: StateName
-  guard?: OneOrMany<Guard<C, Ex, I, G>>
-  actions?: OneOrMany<Action<C, Ex, I, EM, G, A, S>>
+  guard?: OneOrMany<Guard<C, Ex, I, Oi, G>>
+  actions?: OneOrMany<Action<C, Ex, I, EM, Oi, G, A, S>>
 }
 
 function on<
@@ -195,13 +202,14 @@ function on<
   E extends SendableEvent,
   I,
   EM extends EmittableEvent,
+  Oi,
   const G extends Record<string, Placeholder>,
   const A extends Record<string, Placeholder>,
   S extends ServiceRecord,
   Et extends [E] extends [never] ? string : E['type'] | Eb | never,
   Eb extends BuiltinEType = BuiltinEType,
->(eventType: Et, config: OneOrMany<Expand<O_Transition<C, O_ExtractEvent<E, Et>, I, EM, G, A, S>>>) {
-  return [eventType, (() => null) as X_DefTypeRefluxer<C, E, I, EM, G, A, S, Eb>, config as X_HiddenImpl] as const // StDefCoreItem, InvocationCleanupEvents
+>(eventType: Et, config: OneOrMany<Expand<O_Transition<C, O_ExtractEvent<E, Et>, I, EM, Oi, G, A, S>>>) {
+  return [eventType, (() => null) as X_DefTypeRefluxer<C, E, I, EM, Oi, G, A, S, Eb>, config as X_HiddenImpl] as const // StDefCoreItem, InvocationCleanupEvents
 }
 
 /**
@@ -213,14 +221,15 @@ function subStates<
   E extends SendableEvent,
   I,
   EM extends EmittableEvent,
+  Oi,
   const G extends Record<string, Placeholder>,
   const A extends Record<string, Placeholder>,
   S extends ServiceRecord,
-  const D extends { [K in string]: StateDefinition<C, E, I, EM, G, A, S> },
+  const D extends { [K in string]: StateDefinition<C, E, I, EM, Oi, G, A, S> },
   const Initial extends keyof D & string,
 >(statesDefinition: D, initialState?: Initial) {
   return [
-    (() => SubStatesSymbol) as X_DefTypeRefluxer<C, E, I, EM, G, A, S, BuiltinEType, typeof SubStatesSymbol>,
+    (() => SubStatesSymbol) as X_DefTypeRefluxer<C, E, I, EM, Oi, G, A, S, BuiltinEType, typeof SubStatesSymbol>,
     transformNormalizedDefinition(statesDefinition, initialState) as {
       initial: [Initial] extends [never] ? undefined : Initial
       stateOf: {
@@ -233,7 +242,7 @@ function subStates<
   ] as const // StateDefinition
 }
 
-type O_ExtractRegionEType<De> = De extends [infer U, Record<string, StateDefinition<any, any, any, any, any, any, any>>]
+type O_ExtractRegionEType<De> = De extends [infer U, Record<string, StateDefinition<any, any, any, any, any, any, any, any>>]
   ? U extends Array<infer El>
   ? El extends readonly [infer Et, AnyFn, any]
   ? Exclude<Et, BuiltinEType>
@@ -247,18 +256,19 @@ function parallel<
   E extends SendableEvent,
   I,
   EM extends EmittableEvent,
+  Oi,
   G extends Record<string, Placeholder>,
   A extends Record<string, Placeholder>,
   S extends ServiceRecord,
   const PD extends {
     [K in string]:
-    | [Array<StDefCoreItem<C, E, I, EM, G, A, S>>, { [L in string]: StateDefinition<C, E, I, EM, G, A, S> }]
-    | [{ [L in string]: StateDefinition<C, E, I, EM, G, A, S> }?]
+    | [Array<StDefMetaInfo<C, E, I> | StDefHookItem<C, E, I, EM, Oi, G, A, S>>, { [K2 in string]: StateDefinition<C, E, I, EM, Oi, G, A, S> }]
+    | [{ [K2 in string]: StateDefinition<C, E, I, EM, Oi, G, A, S> }?]
   },
 >(parallelDefinition: PD) {
   return [
-    (() => ParallelSymbol) as X_DefTypeRefluxer<C, E, I, EM, G, A, S, BuiltinEType, typeof ParallelSymbol>,
-    transformParallelNormalizedDefinition<C, E, I, EM, G, A, S>()<typeof parallelDefinition>(
+    (() => ParallelSymbol) as X_DefTypeRefluxer<C, E, I, EM, Oi, G, A, S, BuiltinEType, typeof ParallelSymbol>,
+    transformParallelNormalizedDefinition<C, E, I, EM, Oi, G, A, S>()<typeof parallelDefinition>(
       parallelDefinition,
     ) as unknown as {
       dType: 'regions'
@@ -268,9 +278,9 @@ function parallel<
           sub: {
             initial: string | undefined
             stateOf: {
-              [L in keyof O_InnerDict<PD[K]>]: {
-                def: NStateItemDef<X_ExtractEType<O_InnerDict<PD[K]>[L]>>
-                sub: X_ExtractSubStDefinition<O_InnerDict<PD[K]>[L]>
+              [K2 in keyof O_InnerDict<PD[K]>]: {
+                def: NStateItemDef<X_ExtractEType<O_InnerDict<PD[K]>[K2]>>
+                sub: X_ExtractSubStDefinition<O_InnerDict<PD[K]>[K2]>
               }
             }
           }
@@ -293,7 +303,7 @@ type InvokeConfig<
 > = {
   subKey?: string | number
   input?: (
-    arg: FnBaseParams<C, E, I>[0],
+    arg: FnBaseParams<C, E, I, any>[0],
   ) => Src extends keyof S ? (S[Src] extends AnyFn ? Parameters<S[Src]>[0] : SrcInput) : SrcInput
 }
 
@@ -305,20 +315,21 @@ type InvocationEvents<
   A extends Record<string, Placeholder>,
   S extends ServiceRecord,
   TSrcTypes extends { Type: 'm' | 'f'; EM: EmittableEvent; O: unknown },
+  Oi = unknown,
 > = Array<
   | readonly [
     string,
-    NoInfer<X_DefTypeRefluxer<C, Expand<DoneEBody<TSrcTypes['O']>>, I, EM, G, A, S, never>>,
+    NoInfer<X_DefTypeRefluxer<C, Expand<DoneEBody<TSrcTypes['O']>>, I, EM, Oi, G, A, S, never>>,
     X_HiddenImpl,
-  ]
-  | readonly [string, X_DefTypeRefluxer<C, ErrorEBody, I, EM, G, A, S, never>, X_HiddenImpl]
+  ] // on
+  | readonly [string, X_DefTypeRefluxer<C, ErrorEBody, I, EM, Oi, G, A, S, never>, X_HiddenImpl] // on
 
   // マシン対象時、EM が any であっても builtin を補完に表示させる
   // :done: と EmittableEvent を混ぜさせない
   | (TSrcTypes['Type'] extends 'm'
     ? IsAny<TSrcTypes['EM']> extends false
     ? IsEqual<TSrcTypes['EM'], EmittableEvent> extends false
-    ? readonly [string, X_DefTypeRefluxer<C, TSrcTypes['EM'], I, EM, G, A, S, never>, X_HiddenImpl]
+    ? readonly [string, X_DefTypeRefluxer<C, TSrcTypes['EM'], I, EM, Oi, G, A, S, never>, X_HiddenImpl]
     : never
     : never
     : never)
@@ -326,9 +337,23 @@ type InvocationEvents<
   // NOTE: 現状、引数にEmittableEvent の型を指定する場合、 defServiceFn でラップしないと機能しない。
   | (TSrcTypes['Type'] extends 'f'
     ? IsEqual<TSrcTypes['EM'], EmittableEvent> extends false
-    ? readonly [string, X_DefTypeRefluxer<C, TSrcTypes['EM'], I, EM, G, A, S, never>, X_HiddenImpl]
+    ? readonly [string, X_DefTypeRefluxer<C, TSrcTypes['EM'], I, EM, Oi, G, A, S, never>, X_HiddenImpl]
     : never
     : never)
+>
+
+type O_IvkInsideStateDefinition<
+  C extends MContext,
+  E extends SendableEvent,
+  I,
+  EM extends EmittableEvent,
+  G extends Record<string, Placeholder>,
+  A extends Record<string, Placeholder>,
+  S extends ServiceRecord,
+  Oi,
+> = Array<
+  | StDefHookItem<C, E, I, EM, Oi, G, A, S>
+  | readonly [X_DefTypeRefluxer<C, E, I, EM, Oi, G, A, S, BuiltinEType, any>, unknown] // subStates|parallel
 >
 
 type OO_ResolveSrc<Src, S extends ServiceRecord> = Src extends keyof S ? S[Src] : Src
@@ -352,54 +377,9 @@ type O_InferIvkSrcTypes<Src, S extends ServiceRecord> =
  * @param {Object} [config] - invocation config
  * @param {string|number} [config.subKey]
  * @param {function} [config.input]
- * @param [events] - invocation events: on(':done:', ...), on(':error:', ...)
+ * @param [...events] - invocation events: on(':done:', ...), on(':error:', ...)
+ * @param {Array} [stateDefinition] - on(...) | entryHook(...) | exitHook(...) | subStates(...) | parallel(...)
  */
-function invoke<
-  C extends MContext,
-  E extends SendableEvent,
-  I,
-  EM extends EmittableEvent,
-  const G extends Record<string, Placeholder>,
-  const A extends Record<string, Placeholder>,
-  S extends ServiceRecord,
-  Src extends keyof S | InvokeSrcExpr<[SrcInput] extends [never] ? any : SrcInput>,
-  SrcInput = never,
->(
-  service: Src,
-  ...events: InvocationEvents<C, I, EM, G, A, S, O_InferIvkSrcTypes<Src, S>>
-): readonly [
-  typeof InvokeSymbol,
-  X_DefTypeRefluxer<C, E, I, EM, G, A, S, BuiltinEType>,
-  null,
-  X_HiddenImpl,
-  X_HiddenImpl,
-  InvocationEvents<C, I, EM, G, A, S, O_InferIvkSrcTypes<Src, S>>,
-]
-
-function invoke<
-  C extends MContext,
-  E extends SendableEvent,
-  I,
-  EM extends EmittableEvent,
-  const G extends Record<string, Placeholder>,
-  const A extends Record<string, Placeholder>,
-  S extends ServiceRecord,
-  Src extends keyof S | InvokeSrcExpr<[SrcInput] extends [never] ? any : SrcInput>,
-  SrcInput = never,
->(
-  service: Src,
-  config: InvokeConfig<C, E, I, S, Src, SrcInput>,
-  ...events: InvocationEvents<C, I, EM, G, A, S, O_InferIvkSrcTypes<Src, S>>
-): readonly [
-  typeof InvokeSymbol,
-  X_DefTypeRefluxer<C, E, I, EM, G, A, S, BuiltinEType>,
-  null,
-  X_HiddenImpl,
-  X_HiddenImpl,
-  InvocationEvents<C, I, EM, G, A, S, O_InferIvkSrcTypes<Src, S>>,
-]
-
-// Implementation:
 function invoke<
   C extends MContext,
   E extends SendableEvent,
@@ -417,25 +397,44 @@ function invoke<
       config: InvokeConfig<C, E, I, S, Src, SrcInput>,
       ...events: InvocationEvents<C, I, EM, G, A, S, O_InferIvkSrcTypes<Src, S>>,
     ]
+    | [
+      config: InvokeConfig<C, E, I, S, Src, SrcInput>,
+      ...events: InvocationEvents<C, I, EM, G, A, S, O_InferIvkSrcTypes<Src, S>>,
+      stDef: O_IvkInsideStateDefinition<C, E, I, EM, G, A, S, O_InferIvkSrcTypes<Src, S>['O']>,
+    ]
     | InvocationEvents<C, I, EM, G, A, S, O_InferIvkSrcTypes<Src, S>>
+    | [
+      ...events: InvocationEvents<C, I, EM, G, A, S, O_InferIvkSrcTypes<Src, S>>,
+      stDef: O_IvkInsideStateDefinition<C, E, I, EM, G, A, S, O_InferIvkSrcTypes<Src, S>['O']>,
+    ]
 ) {
-  const [config, events] = ((): [
+  const splitEventsAndStDef = (configlessArgs: any[]): [
+    InvocationEvents<C, I, EM, G, A, S, O_InferIvkSrcTypes<Src, S>>,
+    O_IvkInsideStateDefinition<C, E, I, EM, G, A, S, O_InferIvkSrcTypes<Src, S>['O']>,
+  ] => {
+    if (!configlessArgs.length) return [[], []]
+    const last = configlessArgs[configlessArgs.length - 1]
+    return typeof last[0] === 'string' ? [configlessArgs, []] : [configlessArgs.slice(0, -1), last]
+  }
+  const [config, events, stDef] = ((): [
     InvokeConfig<C, E, I, S, Src, SrcInput>,
     InvocationEvents<C, I, EM, G, A, S, O_InferIvkSrcTypes<Src, S>>,
+    O_IvkInsideStateDefinition<C, E, I, EM, G, A, S, O_InferIvkSrcTypes<Src, S>['O']>,
   ] => {
-    if (!args.length) return [{}, []]
-    if (Array.isArray(args[0])) return [{}, args as any]
+    if (!args.length) return [{}, [], []]
+    if (Array.isArray(args[0])) return [{}, ...splitEventsAndStDef(args)]
     const [first, ...rest] = args
-    return [first as any, rest as any]
+    return [first as any, ...splitEventsAndStDef(rest)]
   })()
 
   return [
     InvokeSymbol,
-    (() => null) as X_DefTypeRefluxer<C, E, I, EM, G, A, S>,
+    (() => null) as X_DefTypeRefluxer<C, E, I, EM, any, G, A, S>,
     null,
     service as X_HiddenImpl,
     config as X_HiddenImpl,
-    events,
+    events as X_HiddenImpl,
+    stDef as X_HiddenImpl,
   ] as const // StateDefinition
 }
 
@@ -452,6 +451,7 @@ const o_getNormalizedStDefTemplate = (): {
     entryHooks: null,
     exitHooks: null,
     invocations: [],
+    ivkOutputIdx: -2,
     internalEvents: {},
     events: {},
   },
@@ -466,7 +466,7 @@ function o_normalizeTransitions(transitions: Array<typeof ark_stdef.Transition.i
   }))
 }
 
-function x_parseStDefItems(items: typeof ark_stdef.StateDefinition.infer, stateName: StateName) {
+function x_parseStDefItems(items: typeof ark_stdef.StateDefinition.infer, stateName: StateName, inInvocation: boolean = false) {
   let { def, sub } = o_getNormalizedStDefTemplate()
   if (!items?.length) {
     def.final = !items
@@ -482,6 +482,105 @@ function x_parseStDefItems(items: typeof ark_stdef.StateDefinition.infer, stateN
       }
       continue
     }
+
+    if (item?.[0] === InvokeSymbol) {
+      if (inInvocation) {
+        throw new Error(
+          `makeMachine: Invoking invoke from within an invoke state definition is not allowed: at "${stateName}"[${i}]`,
+        )
+      }
+      const rawSrc = item[3]
+      const src: NormalizedSrc = (() => {
+        switch (typeof rawSrc) {
+          case 'object':
+            return { type: 'machine', value: rawSrc }
+          case 'function':
+            return { type: 'function', value: rawSrc }
+          default:
+            return { type: 'string', value: rawSrc }
+        }
+      })()
+      const { invocations, internalEvents } = def
+      const emittableETypesToListen: string[] = []
+      invocations.push({ ...item[4], src, emittableETypesToListen, mainKey: '' })
+      const ivkIdx = invocations.length - 1
+
+      {
+        let hasErrObserver = false
+        for (const [j, [ivkEType, _, ivkTransitions]] of item[5].entries()) {
+          const transitions = ensureArray(ivkTransitions!)
+          if (!transitions.length || transitions.some((t) => !Object.keys(t).length)) {
+            throw new Error(
+              `makeMachine: on(eventType, config): The 'config' argument is required, at state:"${stateName}"[${i}] > invoke events[${j}] event:"${ivkEType}"`,
+            )
+          }
+          const eType: `invoke/${string}[${number}]` = `invoke/${ivkEType}[${ivkIdx}]`
+          if (Object.hasOwn(internalEvents, eType)) {
+            throw new Error(
+              `makeMachine: Duplicate event definition for event "${ivkEType}", at state:"${stateName}"[${i}] > invoke events[${j}]`,
+            )
+          }
+          internalEvents[eType] = {
+            cond: ({ path }: InternalEPayload) => path === _getPath(),
+            transitions: o_normalizeTransitions(transitions),
+          }
+          if (ivkEType === ':error:') {
+            hasErrObserver = true
+          } else if (ivkEType !== ':done:') {
+            emittableETypesToListen.push(ivkEType)
+          }
+        }
+        if (!hasErrObserver) {
+          // 非同期処理をキューで受けられるようにする
+          internalEvents[`invoke/:error:[${ivkIdx}]`] = {
+            cond: ({ path }: InternalEPayload) => path === _getPath(),
+            transitions: [
+              {
+                guards: [],
+                actions: [
+                  ({ e }) => {
+                    throw e.error
+                  },
+                ],
+              },
+            ],
+          }
+        }
+      }
+      const stDef = item[6]
+      if (!stDef.length) {
+        continue
+      } else if (def.ivkOutputIdx > -2) {
+        throw new Error(
+          `makeMachine: A state definition has already been declared. Cannot define another one in invoke: at "${stateName}"[${i}]`,
+        )
+      }
+      internalEvents[`invoke/:ivkResolved:[${ivkIdx}]`] = {
+        cond: ({ path }: InternalEPayload) => path === _getPath(),
+        transitions: [
+          {
+            to: ResolvedSymbol,
+            guards: [],
+            actions: [],
+          },
+        ],
+      }
+      def.ivkOutputIdx = ivkIdx
+      def.ivkOutputKey = ':DUMMY:'
+      const { def: { entryHooks, exitHooks, events, final, internalEvents: iEvents, }, sub: sub2 } = x_parseStDefItems(stDef, stateName, true)
+      sub = sub2
+      def = { ...def, entryHooks, exitHooks, events }
+      def.final = def.final || final
+      def.internalEvents = { ...internalEvents, ...iEvents }
+      continue
+    }
+
+    if (def.ivkOutputIdx >= 0) {
+      throw new Error(
+        `makeMachine: State definitions cannot be declared both inside and outside invoke: at "${stateName}"[${i}]`,
+      )
+    }
+    def.ivkOutputIdx = -1
 
     switch (typeof item?.[0]) {
       case 'string': {
@@ -517,65 +616,6 @@ function x_parseStDefItems(items: typeof ark_stdef.StateDefinition.infer, stateN
       }
       case 'symbol': {
         switch (item[0]) {
-          case InvokeSymbol: {
-            const rawSrc = item[3]
-            const src: NormalizedSrc = (() => {
-              switch (typeof rawSrc) {
-                case 'object':
-                  return { type: 'machine', value: rawSrc }
-                case 'function':
-                  return { type: 'function', value: rawSrc }
-                default:
-                  return { type: 'string', value: rawSrc }
-              }
-            })()
-            const { invocations, internalEvents } = def
-            const emittableETypesToListen: string[] = []
-            invocations.push({ ...item[4], src, emittableETypesToListen, mainKey: '' })
-            const suffixNum = invocations.length - 1
-
-            let hasErrObserver = false
-            for (const [j, [ivkEType, _, ivkTransitions]] of item[5].entries()) {
-              const transitions = ensureArray(ivkTransitions!)
-              if (!transitions.length || transitions.some((t) => !Object.keys(t).length)) {
-                throw new Error(
-                  `makeMachine: on(eventType, config): The 'config' argument is required, at state:"${stateName}"[${i}] > invoke events[${j}] event:"${ivkEType}"`,
-                )
-              }
-              const eType: `invoke/${string}[${number}]` = `invoke/${ivkEType}[${suffixNum}]`
-              if (Object.hasOwn(internalEvents, eType)) {
-                throw new Error(
-                  `makeMachine: Duplicate event definition for event "${ivkEType}", at state:"${stateName}"[${i}] > invoke events[${j}]`,
-                )
-              }
-              internalEvents[eType] = {
-                cond: ({ path }: InternalEPayload) => path === _getPath(),
-                transitions: o_normalizeTransitions(transitions),
-              }
-              if (ivkEType === ':error:') {
-                hasErrObserver = true
-              } else if (ivkEType !== ':done:') {
-                emittableETypesToListen.push(ivkEType)
-              }
-            }
-            if (!hasErrObserver) {
-              // 非同期処理をキューで受けられるようにする
-              internalEvents[`invoke/:error:[${suffixNum}]`] = {
-                cond: ({ path }: InternalEPayload) => path === _getPath(),
-                transitions: [
-                  {
-                    guards: [],
-                    actions: [
-                      ({ e }) => {
-                        throw e.error
-                      },
-                    ],
-                  },
-                ],
-              }
-            }
-            break
-          }
           case EntrySymbol: {
             def.entryHooks = ensureArray(item[3]!)
             break
@@ -610,7 +650,7 @@ function x_parseStDefItems(items: typeof ark_stdef.StateDefinition.infer, stateN
   return { def, sub }
 }
 
-function o_normalizeStates<const D extends Record<string, StateDefinition<any, any, any, any, any, any, any>>>(
+function o_normalizeStates<const D extends Record<string, StateDefinition<any, any, any, any, never, any, any, any>>>(
   stateDefOf: D,
 ) {
   return Object.entries(stateDefOf).reduce(
@@ -644,7 +684,7 @@ function o_normalizeStates<const D extends Record<string, StateDefinition<any, a
 }
 
 function transformNormalizedDefinition<
-  const D extends Record<string, StateDefinition<any, any, any, any, any, any, any>>,
+  const D extends Record<string, StateDefinition<any, any, any, any, never, any, any, any>>,
   const Initial extends string | undefined,
 >(stateDefOf: D, initialState: Initial) {
   const firstState = Object.keys(stateDefOf)?.[0]
@@ -667,6 +707,7 @@ function transformParallelNormalizedDefinition<
   E extends SendableEvent,
   I,
   EM extends EmittableEvent,
+  Oi,
   G extends Record<string, Placeholder>,
   A extends Record<string, Placeholder>,
   S extends ServiceRecord,
@@ -674,8 +715,8 @@ function transformParallelNormalizedDefinition<
   return <
     const PD extends {
       [K in string]:
-      | [Array<StDefCoreItem<C, E, I, EM, G, A, S>>, Record<string, StateDefinition<C, E, I, EM, G, A, S>>]
-      | [Record<string, StateDefinition<C, E, I, EM, G, A, S>>?]
+      | [Array<StDefMetaInfo<C, E, I> | StDefHookItem<C, E, I, EM, Oi, G, A, S>>, Record<string, StateDefinition<C, E, I, EM, Oi, G, A, S>>]
+      | [Record<string, StateDefinition<C, E, I, EM, Oi, G, A, S>>?]
     },
   >(
     parallelDefinition: PD,
@@ -688,8 +729,8 @@ function transformParallelNormalizedDefinition<
           )
         }
         const len = rawDefinition.length
-        const leafDefOf = (rawDefinition[len - 1] || {}) as Record<string, StateDefinition<C, E, I, EM, G, A, S>>
-        const regionStDefCoreItems = (rawDefinition[len - 2] || []) as Array<StDefCoreItem<C, E, I, EM, G, A, S>>
+        const leafDefOf = (rawDefinition[len - 1] || {}) as Record<string, StateDefinition<C, E, I, EM, Oi, G, A, S>>
+        const regionStDefCoreItems = (rawDefinition[len - 2] || []) as Array<StDefMetaInfo<C, E, I> | StDefHookItem<C, E, I, EM, Oi, G, A, S>>
 
         const { def } = x_parseStDefItems(regionStDefCoreItems, regionName)
         return [
@@ -712,16 +753,22 @@ function transformParallelNormalizedDefinition<
 // ===
 
 function o_setPPathAndInvocationMainKeyThenAddCatalog(
-  nStItemRecord: NormalizedDefinition['stateOf'] | ParallelNormalizedDefinition['stateOf'],
+  nStItemRecord: (NormalizedDefinition | ParallelNormalizedDefinition)['stateOf'],
   parent: string,
   addToCatalog: (stPath: string, state: NormalizedStateItemBoth) => unknown,
   isRegion: boolean,
   addRegionPath: (regionPath: string) => unknown,
+  upperIvkOutputKey?: string,
 ) {
   for (const [key, nState] of Object.entries(nStItemRecord)) {
     const { def, sub } = nState
     def.pPath = parent
     const stPath = `${parent}${ST_DELIM}${key}`
+    if ('ivkOutputKey' in def) {
+      def.ivkOutputKey = stPath
+    } else if (upperIvkOutputKey) {
+      def.ivkOutputKey = upperIvkOutputKey
+    }
     for (const [i, e] of def.invocations.entries()) {
       e.mainKey = e.src.type === 'string' ? e.src.value : `${stPath}[${i}]`
     }
@@ -731,17 +778,20 @@ function o_setPPathAndInvocationMainKeyThenAddCatalog(
     }
     if (sub) {
       const isParallel = 'dType' in sub && sub.dType === 'regions'
-      o_setPPathAndInvocationMainKeyThenAddCatalog(sub.stateOf, stPath, addToCatalog, isParallel, addRegionPath)
+      o_setPPathAndInvocationMainKeyThenAddCatalog(sub.stateOf, stPath, addToCatalog, isParallel, addRegionPath, def.ivkOutputKey)
     }
   }
 }
 
 function o_getTransitionFullPath(
-  to: string,
+  to: string | typeof ResolvedSymbol,
   crrPath: string,
   pPath: string,
   stateCatalog: Map<string, NormalizedStateItemBoth>,
 ) {
+  if (to === ResolvedSymbol) {
+    return `${crrPath}${ST_DELIM}:resolved:${ST_DELIM}`
+  }
   const pth =
     to[0] === ST_DELIM
       ? to
@@ -779,11 +829,11 @@ function x_readyToValidateTransitionAndSetFullTo(
       }
       const tFullPath = o_getTransitionFullPath(to, statePath, pPath, stateCatalog)
       if (!tFullPath) {
-        throw new Error(`makeMachine: Invalid transition "${to}" in state "${statePath || '/'}" on("${eType}", ...).`)
+        throw new Error(`makeMachine: Invalid transition "${String(to)}" in state "${statePath || '/'}" on("${eType}", ...).`)
       }
       if (ancestorRegion && !tFullPath.startsWith(ancestorRegion) && tFullPath.startsWith(parallelRoot!)) {
         throw new Error(
-          `makeMachine: Transitions in a parallel state cannot target a different region: on('${eType}', ['${to}', ...]) in state "${statePath || '/'}".`,
+          `makeMachine: Transitions in a parallel state cannot target a different region: on('${eType}', ['${String(to)}', ...]) in state "${statePath || '/'}".`,
         )
       }
       transition.fullTo = tFullPath
@@ -817,7 +867,8 @@ type X_GlobalEvents<
   EM extends EmittableEvent,
   G extends Record<string, Placeholder>,
   A extends Record<string, Placeholder>,
-> = Array<readonly [E['type'] | BuiltinEType, X_DefTypeRefluxer<C, E, I, EM, G, A>, X_HiddenImpl]>
+  Oi = any,
+> = Array<readonly [E['type'] | BuiltinEType, X_DefTypeRefluxer<C, E, I, EM, Oi, G, A>, X_HiddenImpl]>
 
 function getDefinitionAndCatalog<
   C extends MContext,
@@ -826,7 +877,7 @@ function getDefinitionAndCatalog<
   const EM extends EmittableEvent,
   const O,
   const S extends ServiceRecord,
-  const D extends { [K in string]: StateDefinition<C, E, I, EM, G, A, S> },
+  const D extends { [K in string]: StateDefinition<C, E, I, EM, never, G, A, S> },
   const G extends Record<string, Placeholder> = Record<string, Placeholder>,
   const A extends Record<string, Placeholder> = Record<string, Placeholder>,
 >(
@@ -918,7 +969,7 @@ export function makeMachine<
   const EM extends EmittableEvent,
   const O,
   const S extends ServiceRecord,
-  const D extends { [K in string]: StateDefinition<C, E, I, EM, G, A, S> },
+  const D extends { [K in string]: StateDefinition<C, E, I, EM, never, G, A, S> },
   const G extends Record<string, Placeholder> = Record<string, Placeholder>,
   const A extends Record<string, Placeholder> = Record<string, Placeholder>,
 >(
@@ -968,7 +1019,7 @@ function provide<
 >(
   this: Machine<C, E, I, EM, any, G, A, S, ND>,
   implementations: {
-    guards?: { [K in keyof nG]: (arg: FnBaseParams<C, E | BuiltinSendableEvent, I>[0], params: nG[K]) => boolean }
+    guards?: { [K in keyof nG]: (arg: FnBaseParams<C, E | BuiltinSendableEvent, I, unknown>[0], params: nG[K]) => boolean }
     actions?: {
       [K in keyof nA]: (arg: LimitedActionFnParams<C, E | BuiltinSendableEvent, I, EM, E>[0], params: nA[K]) => unknown
     }

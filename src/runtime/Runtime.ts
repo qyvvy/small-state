@@ -63,6 +63,12 @@ export function makeRuntime<M extends AnyMachine>(machine: M, options?: RuntimeO
   return runtime
 }
 
+export function runMachine<M extends AnyMachine>(machine: M, options?: RuntimeOptions<M> & { onPreStart?: (runtime: Runtime<M>) => void }) {
+  const runtime = new Runtime(machine, options)
+  options?.onPreStart?.(runtime)
+  return runtime.start()
+}
+
 const STOP_EVENT = { type: 'system/stop' as const }
 
 type O_ExtractEvent<EM extends EmittableEvent, EMt extends EM['type']> = EM extends { type: EMt }
@@ -88,6 +94,7 @@ export class Runtime<M extends AnyMachine> {
     enqueueEvent: this.#enqueueEvent,
     emit: this.#_emit.bind(this),
     children: {},
+    ivkOutputs: {},
   }
   #subscribers = new Set<Subscriber<M>>()
   #emittedListeners: Map<string, Set<(emittedEvent: EM<M>) => void>> = new Map()
@@ -204,6 +211,7 @@ export class Runtime<M extends AnyMachine> {
     event: Ex,
     internalEPayload?: InternalEPayload,
   ) {
+    if (this.#snapshot.runtimeStatus !== 'active') return
     if (event === STOP_EVENT) {
       this.#dispose()
       return this.#buildAndSetSnapshot(this.#realContext, false, 'stopped')()

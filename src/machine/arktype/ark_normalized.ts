@@ -55,6 +55,7 @@ const NStateItemDef = type({
   entryHooks: NormalizedActions.or('null'),
   exitHooks: NormalizedActions.or('null'),
   invocations: o_NormalizedInvocations,
+  ivkOutputIdx: 'number',
   internalEvents: { '[string]': x_InternalEvent },
   events: { '[string]': x_NormalizedTransitions },
 })

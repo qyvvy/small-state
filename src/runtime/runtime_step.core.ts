@@ -20,9 +20,9 @@ import type {
 import { SystemEventSymbol } from '../machine/m.types'
 import { ST_DELIM } from '../shared/constants'
 import type { RecursiveRecord } from '../shared/general.types'
-import { parentPathOf, splitStPath } from '../shared/utils'
+import { isVirtualState, parentPathOf, splitStPath } from '../shared/utils'
 import { makeRuntime } from './Runtime'
-import type { RuntimeOutbound, StateRoute } from './r.types'
+import type { PendingRouteState, RuntimeOutbound, StateRoute } from './r.types'
 import { readyToEvalGuard, traverseStateRouteMatch } from './runtime_utils'
 
 type X_TransitionCandidate = {
@@ -30,28 +30,33 @@ type X_TransitionCandidate = {
   firedIn: string // イベント発火箇所 (※現状、使われていない)
   transition: NormalizedTransition
   tIndex: number // 採用された transition のインデックス(エラーメッセージ用)
+  ivkOutputKey: string | undefined
 }
 export type TransitionExec = {
-  lca?: string // 遷移元: このパス配下の exit が深いところから順に呼ばれる
+  lca?: string // lowest common ancestor 遷移元: このパス配下の exit が深いところから順に呼ばれる。これが undefined なら、 exit 処理はスキップされる
   from: string | string[] // 遷移元(情報表示用): 遷移が起きないときには元ステートの候補を表示
   transition: NormalizedTransition
   tIndex: number
+  ivkOutputKey: string | undefined
 }
 
-export type StateEntryAdditionalData = {
-  stateName: string
-  isRegionChild?: boolean
-}
+type FindTransitionInState = (
+  stItemDef: TopLvStDefItem<string> | NStateItemDef<string>,
+  eType: string | InternalEType,
+) => { tIndex: number, transition: NormalizedTransition, ivkOutputKey: string | undefined } | undefined
+
 
 function buildTransitionCandidate(
   transition: NormalizedTransition,
   tIndex: number,
+  ivkOutputKey: string | undefined,
   firedIn: string,
   leaves: string[],
 ): X_TransitionCandidate {
   return {
     transition,
     tIndex,
+    ivkOutputKey,
     firedIn,
     leaves,
   }
@@ -83,13 +88,13 @@ function o_deriveLowestCommonAncestor(model: string, leaves: string[]) {
 
 function x_removeConflictedTransitions(
   tCandidates: X_TransitionCandidate[],
-  activeParallels: string[],
+  activeParallels: string[], // parallel を抜けた tExec を導出するのに必要 (深い順)
 ): TransitionExec[] {
   if (tCandidates.length < 2 || !activeParallels.length) {
-    return tCandidates.map(({ transition, tIndex, leaves }) => {
+    return tCandidates.map(({ transition, ivkOutputKey, tIndex, leaves }) => {
       const { fullTo } = transition
-      const lca = !fullTo ? undefined : o_deriveLowestCommonAncestor(fullTo, leaves)
-      return { tIndex, transition, lca, from: lca || leaves }
+      const lca = !fullTo || isVirtualState(fullTo) ? undefined : o_deriveLowestCommonAncestor(fullTo, leaves)
+      return { tIndex, transition, ivkOutputKey, lca, from: lca || leaves }
     })
   }
 
@@ -97,23 +102,23 @@ function x_removeConflictedTransitions(
   const nonPExitedTExecs: TransitionExec[] = []
   const accStChangingTExecDict: Record<string | symbol, TransitionExec> = Object.create(null)
   for (const tCand of tCandidates) {
-    const { transition, tIndex, leaves } = tCand
+    const { transition, tIndex, leaves, ivkOutputKey } = tCand
     const { fullTo } = transition
-    if (!fullTo) {
-      stateStayingTExecs.push({ transition, tIndex, from: leaves })
+    if (!fullTo || isVirtualState(fullTo)) {
+      stateStayingTExecs.push({ transition, tIndex, ivkOutputKey, from: leaves })
       continue
     }
     const lca = o_deriveLowestCommonAncestor(fullTo, leaves)
     const exitedParallel = (() => {
       const idx = fullTo.indexOf(ST_DELIM, lca.length + 1)
       const needle = idx == -1 ? fullTo : fullTo.slice(0, idx + 1)
-      const candidates = activeParallels.filter((p) => !p.startsWith(needle) && p.startsWith(lca))
-      return !candidates.length ? '' : candidates.reduce((a, b) => (a.length <= b.length ? a : b))
+      const pCandidates = activeParallels.filter((p) => !p.startsWith(needle) && p.startsWith(lca))
+      return !pCandidates.length ? '' : pCandidates.reduce((a, b) => (a.length <= b.length ? a : b)) // 最短を採用
     })()
     if (!exitedParallel) {
-      nonPExitedTExecs.push({ transition, tIndex, lca, from: lca || leaves })
+      nonPExitedTExecs.push({ transition, tIndex, ivkOutputKey, lca, from: lca || leaves })
     } else if (!(exitedParallel in accStChangingTExecDict)) {
-      accStChangingTExecDict[exitedParallel] = { transition, tIndex, lca, from: lca || leaves }
+      accStChangingTExecDict[exitedParallel] = { transition, tIndex, ivkOutputKey, lca, from: lca || leaves }
     }
   }
 
@@ -123,7 +128,7 @@ function x_removeConflictedTransitions(
       .sort(([pathA], [pathB]) => (pathA > pathB ? 1 : -1)) // 昇順
       .reduce((acc, [pth, tExec]) => {
         // 上位ステートから調べて登録。登録されたステートの下位ステートは弾く
-        if (!_adoptedParallels.some((parPath) => pth.startsWith(parPath))) {
+        if (!_adoptedParallels.some((plPath) => pth.startsWith(plPath))) {
           _adoptedParallels.push(pth)
           acc.push(tExec)
         }
@@ -146,10 +151,7 @@ function o_findChildOrSelfTransition(
   childIdx: number,
   activeParallelSet: Set<string>,
   stateCatalog: Map<string, NormalizedStateItemBoth>,
-  findTransitionInState: (
-    stItemDef: TopLvStDefItem<string> | NStateItemDef<string>,
-    eType: string | InternalEType,
-  ) => { tIndex: number; transition: NormalizedTransition } | undefined,
+  findTransitionInState: FindTransitionInState,
   eType: string,
 ): [X_TransitionCandidate[], leaves: string[]] {
   const [childCandidates, cLeaves] = x_findDeepestTransitions(
@@ -161,6 +163,7 @@ function o_findChildOrSelfTransition(
     findTransitionInState,
     eType,
   )
+  // 自分より下層で結果を得ているのならそのまま返す
   if (childCandidates.length) {
     return [childCandidates, []]
   }
@@ -169,8 +172,8 @@ function o_findChildOrSelfTransition(
   if (!result) {
     return [[], leaves]
   }
-  const { transition, tIndex } = result
-  return [[buildTransitionCandidate(transition, tIndex, stPath, leaves)], []]
+  const { transition, ivkOutputKey, tIndex } = result
+  return [[buildTransitionCandidate(transition, tIndex, ivkOutputKey, stPath, leaves)], []]
 }
 
 // stateRoute の一番深い場所にマッチする transition を収集する
@@ -179,19 +182,20 @@ function x_findDeepestTransitions(
   stateRoute: StateRoute,
   idx: number,
   parentPath: string,
-  activeParallelSet: Set<string>,
+  activeParallelSet: Set<string>, // 掘り進める過程で遭遇した parallel path を収集
   stateCatalog: Map<string, NormalizedStateItemBoth>,
-  findTransitionInState: (
-    stItemDef: TopLvStDefItem<string> | NStateItemDef<string>,
-    eType: string | InternalEType,
-  ) => { tIndex: number; transition: NormalizedTransition } | undefined,
+  findTransitionInState: FindTransitionInState,
   eType: string = '',
+  isInternal = false
 ): [X_TransitionCandidate[], leaves: string[]] {
   if (idx >= stateRoute.length) {
     return [[], []]
   }
   const stateNameOrParallel = stateRoute[idx]!
-  if (typeof stateNameOrParallel === 'string') {
+  if (!isInternal && typeof stateNameOrParallel === 'object' && stateNameOrParallel.pending) {
+    return [[], []]
+  }
+  if (typeof stateNameOrParallel === 'string' || 'state' in stateNameOrParallel) {
     return o_findChildOrSelfTransition(
       `${parentPath}${ST_DELIM}${stateNameOrParallel}`,
       stateRoute,
@@ -209,7 +213,7 @@ function x_findDeepestTransitions(
   const accLeaves: string[] = [] // leaves になる
   for (const key in regions) {
     const [resultCandidates, resultLeaves] = o_findChildOrSelfTransition(
-      `${parentPath}${ST_DELIM}${parallel}${ST_DELIM}${key}`,
+      `${parallelRoot}${ST_DELIM}${key}`,
       regions[key]!,
       0,
       activeParallelSet,
@@ -231,28 +235,31 @@ function x_findDeepestTransitions(
   if (!result) {
     return [[], accLeaves]
   }
-  const { transition, tIndex } = result
-  return [[buildTransitionCandidate(transition, tIndex, parallelRoot, accLeaves)], []]
+  const { transition, ivkOutputKey, tIndex } = result
+  return [[buildTransitionCandidate(transition, tIndex, ivkOutputKey, parallelRoot, accLeaves)], []]
 }
 
 // ==
 
 function o_readyToFindInternalEventTransition<C extends MContext, Ex extends SendableEvent, I>(
-  fnBaseParam: FnBaseParams<C, Ex, I>[0],
+  fnBaseParam: FnBaseParams<C, Ex, I, any>[0],
   machineGuards: AnyMachine['internal']['guards'],
   internalEPayload: InternalEPayload,
-) {
-  const _evalGuard = readyToEvalGuard(fnBaseParam, machineGuards)
+  ivkOutputs: Record<string, any>,
+): FindTransitionInState {
+  const _evalGuard = readyToEvalGuard(fnBaseParam, machineGuards, ivkOutputs)
 
-  return ({ internalEvents }: TopLvStDefItem<string> | NStateItemDef<string>, eType: string) => {
+  return ({ internalEvents, ivkOutputKey }, eType) => {
     const internalEType = eType as InternalEType
     if (Object.hasOwn(internalEvents, internalEType)) {
       const cond = internalEvents[internalEType]!.cond
       if (!cond || cond(internalEPayload)) {
         const { transitions } = internalEvents[internalEType]!
+        _evalGuard.updateInvokeOutput(ivkOutputKey)
         const tIndex = transitions.findIndex(({ guards }) => !guards.length || guards.every((e) => _evalGuard(e)))
+        _evalGuard.updateInvokeOutput(undefined)
         if (tIndex != -1) {
-          return { tIndex, transition: transitions[tIndex]! }
+          return { tIndex, ivkOutputKey, transition: transitions[tIndex]! }
         }
       }
     }
@@ -261,18 +268,21 @@ function o_readyToFindInternalEventTransition<C extends MContext, Ex extends Sen
 }
 
 function o_readyToFindTransitionByEvent<C extends MContext, Ex extends SendableEvent, I>(
-  fnBaseParam: FnBaseParams<C, Ex, I>[0],
+  fnBaseParam: FnBaseParams<C, Ex, I, any>[0],
   machineGuards: AnyMachine['internal']['guards'],
-) {
-  const _evalGuard = readyToEvalGuard(fnBaseParam, machineGuards)
+  ivkOutputs: Record<string, any>,
+): FindTransitionInState {
+  const _evalGuard = readyToEvalGuard(fnBaseParam, machineGuards, ivkOutputs)
 
   // statePath に設定されているイベント eType から guard が一番最初に通った transition を返す
-  return ({ events }: TopLvStDefItem<string> | NStateItemDef<string>, eType: string) => {
+  return ({ events, ivkOutputKey }, eType) => {
     if (Object.hasOwn(events, eType)) {
       const transitions = events[eType]!
+      _evalGuard.updateInvokeOutput(ivkOutputKey)
       const tIndex = transitions.findIndex(({ guards }) => !guards.length || guards.every((e) => _evalGuard(e)))
+      _evalGuard.updateInvokeOutput(undefined)
       if (tIndex != -1) {
-        return { tIndex, transition: transitions[tIndex]! }
+        return { tIndex, ivkOutputKey, transition: transitions[tIndex]! }
       }
     }
     return undefined
@@ -282,15 +292,16 @@ function o_readyToFindTransitionByEvent<C extends MContext, Ex extends SendableE
 export function deriveEventTransition<C extends MContext, Ex extends SendableEvent, I>(
   eType: string,
   internalEPayload: InternalEPayload | undefined,
-  fnBaseParam: FnBaseParams<C, Ex, I>[0],
+  fnBaseParam: FnBaseParams<C, Ex, I, any>[0],
   crrStates: StateRoute,
   machineGuards: AnyMachine['internal']['guards'],
   stateCatalog: Map<string, NormalizedStateItemBoth>,
   topLvDefItem: TopLvStDefItem<string>,
+  ivkOutputs: Record<string, any>,
 ): TransitionExec[] {
   const findTransitionInState = internalEPayload
-    ? o_readyToFindInternalEventTransition(fnBaseParam, machineGuards, internalEPayload)
-    : o_readyToFindTransitionByEvent(fnBaseParam, machineGuards)
+    ? o_readyToFindInternalEventTransition(fnBaseParam, machineGuards, internalEPayload, ivkOutputs)
+    : o_readyToFindTransitionByEvent(fnBaseParam, machineGuards, ivkOutputs)
 
   const activeParallelSet = new Set<string>()
   const [tCandidates, cLeaves] = x_findDeepestTransitions(
@@ -301,13 +312,14 @@ export function deriveEventTransition<C extends MContext, Ex extends SendableEve
     stateCatalog,
     findTransitionInState,
     eType,
+    !!internalEPayload,
   )
 
   if (!tCandidates.length) {
     const result = findTransitionInState(topLvDefItem, eType)
     if (result) {
-      const { transition, tIndex } = result
-      tCandidates.push(buildTransitionCandidate(transition, tIndex, '/', cLeaves))
+      const { transition, ivkOutputKey, tIndex } = result
+      tCandidates.push(buildTransitionCandidate(transition, tIndex, ivkOutputKey, '/', cLeaves))
     }
   }
 
@@ -323,7 +335,7 @@ function* o_genExitPaths(
 ): Generator<string> {
   if (idx >= stateRoute.length) return
   const el = stateRoute[idx]!
-  if (typeof el === 'string') {
+  if (typeof el === 'string' || 'state' in el) {
     const pth = `${parent}${ST_DELIM}${el}`
     yield* o_genExitPaths(pth, stateRoute, idx + 1)
     yield pth
@@ -354,11 +366,13 @@ export function* genExitPathsAndDeleteFromCrrStates(
 
   if (!asRootpath) {
     stateRoute.splice(startIdx)
-  } else if (typeof stateRoute[startIdx] === 'object') {
-    stateRoute[startIdx].regions = {}
-  } else {
+    return
+  }
+  const el = stateRoute[startIdx]!
+  if (!(typeof el === 'object' && 'parallel' in el)) {
     throw new Error(`Internal error: unexpected stateRoute: ${JSON.stringify(stateRoute)}, lca:${lca}`)
   }
+  el.regions = {}
 }
 
 // destinations に未記載の、末端リーフを追加する
@@ -391,7 +405,16 @@ function oo_addParallelToDestTree(
     oo_addSubStatesToDest(destinations[key]!, regionStItemOf[key]!.sub)
   }
 }
+function oo_toString(this: Extract<StateRoute[number], { state: string }>) {
+  return this.state
+}
 
+type O_StateEntryAdditionalData = {
+  stateName: string
+  tDestRest?: RecursiveRecord
+  isRegionChild?: boolean
+  pending: boolean
+}
 type O_RouteConfig =
   | { isRegions: false; route: StateRoute; isRegionChild: boolean }
   | { isRegions: true; regions: Record<string, StateRoute> }
@@ -401,26 +424,42 @@ function* o_genStateEntryData(
   routeConfig: O_RouteConfig,
   R_IDX: number, // route 末に達していたら -1 (route に transitionDest の要素を追加するモード)
   stateDefinition: NormalizedDefinition | ParallelNormalizedDefinition,
-): Generator<[stateItem: NStateItemDef<string>, StateEntryAdditionalData]> {
+): Generator<[stateItem: NStateItemDef<string>, O_StateEntryAdditionalData]> {
   const { stateOf } = stateDefinition
 
   let isLeaf = true
-  for (const dKey in transitionDest) {
+
+  // ループは兄弟ステートの探索であり、子ステートの探索は再帰によって行う
+  for (let dKey in transitionDest) {
     isLeaf = false
-    const stDef = stateOf?.[dKey]
-    if (!stDef) throw new Error(`Unknown state "${dKey}"`)
+    let virtualState = ''
+    let stDef = stateOf?.[dKey]
+    if (!stDef) {
+      if (!isVirtualState(dKey)) throw new Error(`Unknown state "${dKey}"`)
+        ;[dKey, virtualState] = dKey.split(ST_DELIM) as [string, string, ...string[]]
+      stDef = stateOf?.[dKey]
+      if (!stDef) throw new Error(`Unknown state "${dKey}"`)
+    }
     const { def, sub } = stDef
     const isParallel = sub?.dType === 'regions'
     const childTree = transitionDest[dKey]!
 
-    // route が transitionDest と一致するところまで transitionDest (childTree) を掘る。
+    // route が transitionDest と不一致になるまで掘る。不一致になってからは再帰させた同関数が担当する
     if (R_IDX >= 0) {
       if (isParallel) {
         const { route } = routeConfig as Extract<O_RouteConfig, { isRegions: false }>
         const el = route[R_IDX]
         if (typeof el === 'object' && 'parallel' in el && el.parallel === dKey) {
-          oo_addParallelToDestTree(childTree, sub.stateOf, el.regions)
-          yield* o_genStateEntryData(childTree, { isRegions: true, regions: el.regions }, R_IDX, sub)
+          if (el.pending) {
+            if (virtualState === ':resolved:') {
+              el.pending = false
+              yield [def, { stateName: dKey, pending: false }]
+            }
+          }
+          if (!el.pending) {
+            oo_addParallelToDestTree(childTree, sub.stateOf, el.regions)
+            yield* o_genStateEntryData(childTree, { isRegions: true, regions: el.regions }, R_IDX, sub)
+          }
           continue
         }
       } else if (routeConfig.isRegions) {
@@ -440,7 +479,13 @@ function* o_genStateEntryData(
         const { route } = routeConfig
         const el = route[R_IDX]
         if (el == dKey) {
-          if (sub) {
+          if ((el as unknown as PendingRouteState)?.pending) {
+            if (virtualState === ':resolved:') {
+              (el as unknown as PendingRouteState).pending = false
+              yield [def, { stateName: dKey, pending: false }]
+            }
+          }
+          if (!(el as unknown as PendingRouteState).pending && sub) {
             yield* o_genStateEntryData(childTree, { isRegions: false, route, isRegionChild: false }, R_IDX + 1, sub)
           }
           continue
@@ -449,29 +494,32 @@ function* o_genStateEntryData(
     }
 
     // route 外。route に新ステートを追加
+    const pending = def.ivkOutputIdx >= 0
     if (isParallel) {
       const regions = Object.create(null)
-      const el = { parallel: dKey, regions }
+      const el = { parallel: dKey, pending, regions }
       const { route, isRegionChild } = routeConfig as Extract<
-        Parameters<typeof o_genStateEntryData>[1],
+        O_RouteConfig,
         { isRegions: false }
       >
       route.push(el)
-      yield [def, { stateName: dKey, isRegionChild }]
-      oo_addParallelToDestTree(childTree, sub.stateOf)
-      yield* o_genStateEntryData(childTree, { isRegions: true, regions }, -1, sub)
+      yield [def, { stateName: dKey, pending, isRegionChild }]
+      if (!pending) {
+        oo_addParallelToDestTree(childTree, sub.stateOf)
+        yield* o_genStateEntryData(childTree, { isRegions: true, regions }, -1, sub)
+      }
     } else if (routeConfig.isRegions) {
       const route: StateRoute = []
       routeConfig.regions[dKey] = route
-      yield [def, { stateName: dKey }]
+      yield [def, { stateName: dKey, pending: false }]
       if (sub) {
         yield* o_genStateEntryData(childTree, { isRegions: false, route, isRegionChild: true }, -1, sub)
       }
     } else {
       const { route, isRegionChild } = routeConfig
-      route.push(dKey)
-      yield [def, { stateName: dKey, isRegionChild }]
-      if (sub) {
+      route.push(pending ? { state: dKey, pending, toString: oo_toString } : dKey)
+      yield [def, { stateName: dKey, pending, isRegionChild }]
+      if (!pending && sub) {
         yield* o_genStateEntryData(childTree, { isRegions: false, route, isRegionChild: false }, -1, sub)
       }
     }
@@ -486,7 +534,7 @@ export function* updateStateRouteForEntry(
   fullToSplittees: string[][],
   crrStates: StateRoute,
   stateDefinition: NormalizedDefinition,
-): Generator<[stateItem: NStateItemDef<string>, StateEntryAdditionalData]> {
+): Generator<[stateItem: NStateItemDef<string>, O_StateEntryAdditionalData]> {
   // fullToSplittees: [['a','aa','aaa'], ['a','ab','aba'], ['a','ab','abb']]
   // -> destTree: {a:{aa:{aaa:{}}, ab:{aba:{},abb:{}}}}
   const transitionDestinations = (() => {
@@ -511,13 +559,13 @@ export function* updateStateRouteForEntry(
 
 export function launchInvocations<E extends SendableEvent, S extends ServiceRecord>(
   invocations: NormalizedInvocation[],
+  ivkOutputIdx: number,
   path: string,
-  makeFnBaseParam: () => FnBaseParams<any, any, any>[0],
+  fnBaseParam: FnBaseParams<any, any, any, any>[0],
   machineServices: ServiceRecord,
   rtOutbound: RuntimeOutbound<E, any, S>,
 ) {
   const { enqueueEvent } = rtOutbound
-  const fnBaseParam = makeFnBaseParam()
   const { event: triggerEvent } = fnBaseParam
   for (const [i, { input, mainKey, subKey, src, emittableETypesToListen }] of invocations.entries()) {
     const [srcType, srcValue] = (() => {
@@ -534,7 +582,7 @@ export function launchInvocations<E extends SendableEvent, S extends ServiceReco
     if (rtOutbound.children[childKey]) {
       throw new Error(`RT"${rtOutbound.id}"> Service with ID '${childKey}' is already running.`)
     }
-    const onDone = (output: unknown) =>
+    const onDone = (output: unknown) => {
       enqueueEvent(
         {
           type: `invoke/:done:[${i}]` as const,
@@ -544,6 +592,19 @@ export function launchInvocations<E extends SendableEvent, S extends ServiceReco
         },
         { path },
       )
+      if (i == ivkOutputIdx) {
+        rtOutbound.ivkOutputs[path] = output
+        enqueueEvent(
+          {
+            type: `invoke/:ivkResolved:[${i}]` as const,
+            body: triggerEvent,
+            trigger: triggerEvent,
+            [SystemEventSymbol]: true,
+          },
+          { path },
+        )
+      }
+    }
     const onError = (error: unknown) => {
       enqueueEvent(
         {
@@ -673,7 +734,7 @@ export function stopInvocations<E extends SendableEvent, S extends ServiceRecord
 function o_gatherAllChildrenOutputs<C extends MContext, Ex extends SendableEvent, I>(
   regions: Record<string, StateRoute>,
   parent: string,
-  fnBaseParams: FnBaseParams<C, Ex, I>[0],
+  fnBaseParams: FnBaseParams<C, Ex, I, any>[0],
   stateCatalog: Map<string, NormalizedStateItemBoth>,
 ) {
   const output: RecursiveRecord<unknown> = {}
@@ -681,7 +742,8 @@ function o_gatherAllChildrenOutputs<C extends MContext, Ex extends SendableEvent
     const regionChild = regions[key]![0]
     if (!regionChild) {
       continue
-    } else if (typeof regionChild === 'object') {
+    }
+    if (typeof regionChild === 'object' && 'parallel' in regionChild) {
       const result = regionChild.output
       if (!result) return null
       output[key] = result
@@ -699,28 +761,29 @@ function o_gatherAllChildrenOutputs<C extends MContext, Ex extends SendableEvent
 export function* genChildDoneEvents<C extends MContext, Ex extends SendableEvent, I>(
   reachedFinalStateData: [
     pPath: string,
+    ivkOutputKey: string | undefined,
     isRegionChild: boolean | undefined,
-    final: boolean | ((args: FnBaseParams<C, Ex, I>[0]) => unknown),
+    final: boolean | ((args: FnBaseParams<C, Ex, I, any>[0]) => unknown),
   ][] = [],
-  fnBaseParams: FnBaseParams<C, any, I>[0],
+  makeFnBaseParamWithIvkKey: (setInvokeOutput: string | undefined) => FnBaseParams<C, any, I, any>[0],
   crrStates: StateRoute,
   stateCatalog: Map<string, NormalizedStateItemBoth>,
 ): Generator<[SendableEvent, InternalEPayload]> {
-  const accParallelRoots = new Set<string>()
-  for (const [pPath, isRegionChild, final] of reachedFinalStateData) {
+  const accParallelRoots = new Set<[string, string | undefined]>()
+  for (const [pPath, ivkOutputKey, isRegionChild, final] of reachedFinalStateData) {
     if (!pPath) continue
     if (isRegionChild) {
-      accParallelRoots.add(parentPathOf(pPath))
+      accParallelRoots.add([parentPathOf(pPath), ivkOutputKey])
     } else {
       yield [
-        { type: ':childDone:', output: typeof final === 'function' ? final(fnBaseParams) : undefined },
+        { type: ':childDone:', output: typeof final === 'function' ? final(makeFnBaseParamWithIvkKey(ivkOutputKey)) : undefined },
         { path: pPath },
       ]
     }
   }
   {
     const seen = new Set<string>()
-    for (const parallelRoot of accParallelRoots) {
+    for (const [parallelRoot, ivkOutputKey] of accParallelRoots) {
       let focusedPath = parentPathOf(parallelRoot)
       while (focusedPath) {
         if (seen.has(focusedPath)) break
@@ -728,7 +791,7 @@ export function* genChildDoneEvents<C extends MContext, Ex extends SendableEvent
         const item = stateCatalog.get(focusedPath)!
         const pPath = item.def.pPath
         if (item.sub?.dType === 'regions') {
-          accParallelRoots.add(focusedPath)
+          accParallelRoots.add([focusedPath, ivkOutputKey])
           focusedPath = pPath
           continue
         } else if (!pPath) {
@@ -738,14 +801,14 @@ export function* genChildDoneEvents<C extends MContext, Ex extends SendableEvent
         if (pItem.sub?.dType !== 'regions') {
           break
         }
-        accParallelRoots.add(pPath)
+        accParallelRoots.add([pPath, ivkOutputKey])
         focusedPath = pItem.def.pPath
       }
     }
   }
-  const parallelRoots = [...accParallelRoots].sort((a, b) => (a > b ? -1 : 1))
+  const parallelRoots = [...accParallelRoots].sort(([a], [b]) => (a > b ? -1 : 1))
   const last = parallelRoots.length - 1
-  for (const [i, parallelRoot] of parallelRoots.entries()) {
+  for (const [i, [parallelRoot, ivkOutputKey]] of parallelRoots.entries()) {
     const def = stateCatalog.get(parallelRoot)?.def
     if (i >= last && !def?.internalEvents[':childDone:']?.transitions.length) {
       break
@@ -756,7 +819,7 @@ export function* genChildDoneEvents<C extends MContext, Ex extends SendableEvent
     }
     const [route, idx] = remaining!
     const parallelRouteEl = route[idx]! as Extract<StateRoute[number], { parallel: string }>
-    const output = o_gatherAllChildrenOutputs(parallelRouteEl.regions, parallelRoot, fnBaseParams, stateCatalog)
+    const output = o_gatherAllChildrenOutputs(parallelRouteEl.regions, parallelRoot, makeFnBaseParamWithIvkKey(ivkOutputKey), stateCatalog)
     if (output) {
       parallelRouteEl.output = output
       yield [{ type: ':childDone:', output }, { path: parallelRoot }]
@@ -765,17 +828,20 @@ export function* genChildDoneEvents<C extends MContext, Ex extends SendableEvent
 }
 
 function o_readyToFindAlwaysTransition<C extends MContext, Ex extends SendableEvent, I>(
-  fnBaseParam: FnBaseParams<C, Ex, I>[0],
+  fnBaseParam: FnBaseParams<C, Ex, I, any>[0],
   machineGuards: AnyMachine['internal']['guards'],
-) {
-  const _evalGuard = readyToEvalGuard(fnBaseParam, machineGuards)
+  ivkOutputs: Record<string, any>,
+): FindTransitionInState {
+  const _evalGuard = readyToEvalGuard(fnBaseParam, machineGuards, ivkOutputs)
 
-  return ({ internalEvents }: TopLvStDefItem<string> | NStateItemDef<string>) => {
+  return ({ internalEvents, ivkOutputKey }) => {
     const transitions = internalEvents[':always:']?.transitions
     if (transitions) {
+      _evalGuard.updateInvokeOutput(ivkOutputKey)
       const tIndex = transitions.findIndex(({ guards }) => !guards.length || guards.every((e) => _evalGuard(e)))
+      _evalGuard.updateInvokeOutput(undefined)
       if (tIndex != -1) {
-        return { tIndex, transition: transitions[tIndex]! }
+        return { tIndex, ivkOutputKey, transition: transitions[tIndex]! }
       }
     }
     return undefined
@@ -783,12 +849,13 @@ function o_readyToFindAlwaysTransition<C extends MContext, Ex extends SendableEv
 }
 
 export function evalAlwaysEvent<C extends MContext, Ex extends SendableEvent, I>(
-  fnBaseParam: FnBaseParams<C, Ex, I>[0],
+  fnBaseParamWithoutIvkOutput: FnBaseParams<C, Ex, I, any>[0],
   crrStates: StateRoute,
   machineGuards: AnyMachine['internal']['guards'],
   stateCatalog: Map<string, NormalizedStateItemBoth>,
+  ivkOutputs: Record<string, any>,
 ) {
-  const findTransitionInState = o_readyToFindAlwaysTransition(fnBaseParam, machineGuards)
+  const findTransitionInState = o_readyToFindAlwaysTransition(fnBaseParamWithoutIvkOutput, machineGuards, ivkOutputs)
   const activeParallelSet = new Set<string>()
   const [tCandidates] = x_findDeepestTransitions(crrStates, 0, '', activeParallelSet, stateCatalog, findTransitionInState)
 

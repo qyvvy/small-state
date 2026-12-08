@@ -1,4 +1,5 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, jest, test } from 'bun:test'
+import { ResolvedSymbol } from '../m.types'
 import { __test__, makeMachine } from '../machine'
 
 const { getDefinitionAndCatalog } = __test__
@@ -9,6 +10,7 @@ const DFL_NORM_ST_DEF_DEF = {
   entryHooks: null,
   exitHooks: null,
   invocations: [],
+  ivkOutputIdx: -2,
   //builtinEvents: {},
   internalEvents: {},
   events: {},
@@ -64,6 +66,7 @@ describe('machine', () => {
             def: {
               ...DFL_NORM_ST_DEF_DEF,
               pPath: '',
+              ivkOutputIdx: -1,
               events: {
                 LOGIN_START: [{ to: 'authenticating', fullTo: '/authenticating', guards: [], actions: [] }],
               },
@@ -74,6 +77,7 @@ describe('machine', () => {
             def: {
               ...DFL_NORM_ST_DEF_DEF,
               pPath: '',
+              ivkOutputIdx: -1,
               events: {
                 LOGIN_FAILURE: [
                   {
@@ -99,6 +103,7 @@ describe('machine', () => {
             def: {
               ...DFL_NORM_ST_DEF_DEF,
               pPath: '',
+              ivkOutputIdx: -1,
               events: {
                 LOGOUT: [{ to: 'idle', fullTo: '/idle', guards: [], actions: [] }],
                 SESSION_EXPIRED: [{ to: 'idle', fullTo: '/idle', guards: [], actions: [] }],
@@ -110,6 +115,7 @@ describe('machine', () => {
             def: {
               ...DFL_NORM_ST_DEF_DEF,
               pPath: '',
+              ivkOutputIdx: -1,
               events: {
                 RETRY: [
                   {
@@ -177,6 +183,7 @@ describe('machine', () => {
             def: {
               ...DFL_NORM_ST_DEF_DEF,
               pPath: '',
+              ivkOutputIdx: -1,
               events: {
                 event1: [{ to: 'state2', fullTo: '/state2', guards: [], actions: [] }],
                 event2: [
@@ -235,6 +242,7 @@ describe('machine', () => {
             def: {
               ...DFL_NORM_ST_DEF_DEF,
               pPath: '',
+              ivkOutputIdx: -1,
               events: {
                 event1: [{ to: 'state1', fullTo: '/state1', guards: [], actions: [] }],
               },
@@ -307,6 +315,7 @@ describe('machine', () => {
           def: {
             ...DFL_NORM_ST_DEF_DEF,
             pPath: '',
+            ivkOutputIdx: -1,
             events: {
               event1: [{ to: 'state2', fullTo: '/state2', guards: [], actions: [] }],
               event2: [
@@ -326,6 +335,7 @@ describe('machine', () => {
           def: {
             ...DFL_NORM_ST_DEF_DEF,
             pPath: '',
+            ivkOutputIdx: -1,
             events: {
               event2: [
                 { to: 'state1', fullTo: '/state1', guards: ['foo'], actions: [] },
@@ -392,6 +402,7 @@ describe('machine', () => {
             pPath: '',
             entryHooks: [expect.any(Function)],
             exitHooks: [expect.any(Function)],
+            ivkOutputIdx: -1,
             internalEvents: {
               ':always:': { transitions: [{ actions: [expect.any(Function)], guards: [] }] },
             },
@@ -407,6 +418,7 @@ describe('machine', () => {
             pPath: '',
             final: true,
             entryHooks: ['increment', { greet: { name: 'Ken' } }],
+            ivkOutputIdx: -1,
           },
           sub: null,
         },
@@ -546,6 +558,7 @@ describe('machine', () => {
               pPath: '',
               entryHooks: [expect.any(Function)],
               exitHooks: [expect.any(Function)],
+              ivkOutputIdx: -1,
               internalEvents: {
                 ':childDone:': {
                   cond: expect.any(Function),
@@ -563,6 +576,7 @@ describe('machine', () => {
                   def: {
                     ...DFL_NORM_ST_DEF_DEF,
                     pPath: '/state1',
+                    ivkOutputIdx: -1,
                     internalEvents: {
                       ':childDone:': {
                         cond: expect.any(Function),
@@ -580,6 +594,7 @@ describe('machine', () => {
                         def: {
                           ...DFL_NORM_ST_DEF_DEF,
                           pPath: '/state1/subState1',
+                          ivkOutputIdx: -1,
                           events: {
                             event3: [
                               { to: 'subSubState2', fullTo: '/state1/subState1/subSubState2', guards: [], actions: [] },
@@ -603,7 +618,11 @@ describe('machine', () => {
             },
           },
           state2: {
-            def: { ...DFL_NORM_ST_DEF_DEF, pPath: '' },
+            def: {
+              ...DFL_NORM_ST_DEF_DEF,
+              pPath: '',
+              ivkOutputIdx: -1,
+            },
             sub: {
               initial: undefined,
               stateOf: {},
@@ -687,6 +706,7 @@ describe('machine', () => {
               pPath: '',
               entryHooks: [expect.any(Function)],
               exitHooks: [expect.any(Function)],
+              ivkOutputIdx: -1,
               internalEvents: {
                 ':childDone:': {
                   cond: expect.any(Function),
@@ -708,6 +728,7 @@ describe('machine', () => {
                   def: {
                     ...DFL_NORM_ST_DEF_DEF,
                     pPath: '/state1',
+                    ivkOutputIdx: -1,
                     internalEvents: {
                       ':childDone:': {
                         cond: expect.any(Function),
@@ -729,6 +750,7 @@ describe('machine', () => {
                         def: {
                           ...DFL_NORM_ST_DEF_DEF,
                           pPath: '/state1/subState1',
+                          ivkOutputIdx: -1,
                           events: {
                             event3: [
                               { to: 'subSubState2', fullTo: '/state1/subState1/subSubState2', guards: [], actions: [] },
@@ -825,6 +847,7 @@ describe('machine', () => {
             def: {
               ...DFL_NORM_ST_DEF_DEF,
               pPath: '',
+              ivkOutputIdx: -1,
               internalEvents: {
                 ':childDone:': {
                   cond: expect.any(Function),
@@ -842,6 +865,7 @@ describe('machine', () => {
                   def: {
                     ...DFL_NORM_ST_DEF_DEF,
                     pPath: '/state1',
+                    ivkOutputIdx: -1,
                     internalEvents: {
                       ':childDone:': {
                         cond: expect.any(Function),
@@ -859,6 +883,7 @@ describe('machine', () => {
                         def: {
                           ...DFL_NORM_ST_DEF_DEF,
                           pPath: '/state1/subState1',
+                          ivkOutputIdx: -1,
                           events: {
                             event3: [
                               { to: 'subSubState2', fullTo: '/state1/subState1/subSubState2', guards: [], actions: [] },
@@ -882,7 +907,11 @@ describe('machine', () => {
             },
           },
           state2: {
-            def: { ...DFL_NORM_ST_DEF_DEF, pPath: '' },
+            def: {
+              ...DFL_NORM_ST_DEF_DEF,
+              pPath: '',
+              ivkOutputIdx: -1,
+            },
             sub: {
               initial: undefined,
               stateOf: {},
@@ -942,12 +971,7 @@ describe('machine', () => {
         }),
       )
 
-      expect(regionPaths).toEqual([
-        '/state2/region1',
-        '/state2/region2',
-        '/state2/region3',
-        '/state2/region4',
-      ])
+      expect(regionPaths).toEqual(['/state2/region1', '/state2/region2', '/state2/region3', '/state2/region4'])
 
       expect([...stateCatalog.keys()]).toEqual([
         '/state1',
@@ -970,6 +994,7 @@ describe('machine', () => {
             def: {
               ...DFL_NORM_ST_DEF_DEF,
               pPath: '',
+              ivkOutputIdx: -1,
             },
             sub: {
               dType: 'regions',
@@ -982,6 +1007,7 @@ describe('machine', () => {
               pPath: '',
               entryHooks: [expect.any(Function)],
               exitHooks: [expect.any(Function)],
+              ivkOutputIdx: -1,
               internalEvents: {
                 ':childDone:': {
                   cond: expect.any(Function),
@@ -1007,6 +1033,7 @@ describe('machine', () => {
                         def: {
                           ...DFL_NORM_ST_DEF_DEF,
                           pPath: '/state2/region1',
+                          ivkOutputIdx: -1,
                           events: {
                             subEvent1: [
                               {
@@ -1031,6 +1058,7 @@ describe('machine', () => {
                   def: {
                     ...DFL_NORM_ST_DEF_DEF,
                     pPath: '/state2',
+                    ivkOutputIdx: -1,
                     internalEvents: {
                       ':childDone:': {
                         cond: expect.any(Function),
@@ -1183,6 +1211,7 @@ describe('machine', () => {
             def: {
               ...DFL_NORM_ST_DEF_DEF,
               pPath: '',
+              ivkOutputIdx: -1,
               internalEvents: {
                 ':childDone:': {
                   cond: expect.any(Function),
@@ -1202,6 +1231,7 @@ describe('machine', () => {
                         def: {
                           ...DFL_NORM_ST_DEF_DEF,
                           pPath: '/state1/region1',
+                          ivkOutputIdx: -1,
                           internalEvents: {
                             ':childDone:': {
                               cond: expect.any(Function),
@@ -1218,6 +1248,7 @@ describe('machine', () => {
                               def: {
                                 ...DFL_NORM_ST_DEF_DEF,
                                 pPath: '/state1/region1/subState1',
+                                ivkOutputIdx: -1,
                                 events: {
                                   subEvent1: [
                                     {
@@ -1254,6 +1285,7 @@ describe('machine', () => {
                         def: {
                           ...DFL_NORM_ST_DEF_DEF,
                           pPath: '/state1/region2',
+                          ivkOutputIdx: -1,
                           internalEvents: {
                             ':childDone:': {
                               cond: expect.any(Function),
@@ -1278,6 +1310,7 @@ describe('machine', () => {
                                     def: {
                                       ...DFL_NORM_ST_DEF_DEF,
                                       pPath: '/state1/region2/subState1/subRegion1',
+                                      ivkOutputIdx: -1,
                                       events: {
                                         subEvent1: [
                                           {
@@ -1311,6 +1344,7 @@ describe('machine', () => {
                                     def: {
                                       ...DFL_NORM_ST_DEF_DEF,
                                       pPath: '/state1/region2/subState1/subRegion2',
+                                      ivkOutputIdx: -1,
                                       events: {
                                         subEvent2: [
                                           {
@@ -1356,7 +1390,7 @@ describe('machine', () => {
       })
     })
 
-    test('8: invoke', async () => {
+    test('8.1: invoke', async () => {
       const { definition, stateCatalog, regionPaths } = getDefinitionAndCatalog(
         {
           types: {
@@ -1371,9 +1405,12 @@ describe('machine', () => {
           services: {
             increment: async (count: number) => count + 1,
             log: async (msg: string) => console.log(msg),
-            subMachine: makeMachine({
-              types: { emittable: {} as { type: 'EMITTABLE1' } | { type: 'EMITTABLE2' } }
-            }, () => ({ foo: [] }))
+            subMachine: makeMachine(
+              {
+                types: { emittable: {} as { type: 'EMITTABLE1' } | { type: 'EMITTABLE2' } },
+              },
+              () => ({ foo: [] }),
+            ),
           },
         },
         ({ on, invoke, subStates }) => ({
@@ -1422,11 +1459,7 @@ describe('machine', () => {
                   }),
                   on(':error:', { actions: ({ e }) => e.error }),
                 ),
-                invoke(
-                  'subMachine',
-                  on('EMITTABLE1', { actions: () => { } }),
-                  on('EMITTABLE2', { actions: () => { } }),
-                )
+                invoke('subMachine', on('EMITTABLE1', { actions: () => { } }), on('EMITTABLE2', { actions: () => { } })),
               ],
               subState2: null,
             }),
@@ -1491,6 +1524,7 @@ describe('machine', () => {
             def: {
               ...DFL_NORM_ST_DEF_DEF,
               pPath: '',
+              ivkOutputIdx: -1,
               internalEvents: {
                 ':childDone:': {
                   cond: expect.any(Function),
@@ -1515,12 +1549,9 @@ describe('machine', () => {
                       },
                       {
                         mainKey: 'subMachine',
-                        emittableETypesToListen: [
-                          'EMITTABLE1',
-                          'EMITTABLE2',
-                        ],
+                        emittableETypesToListen: ['EMITTABLE1', 'EMITTABLE2'],
                         src: { type: 'string', value: 'subMachine' },
-                      }
+                      },
                     ],
                     internalEvents: {
                       'invoke/:done:[0]': {
@@ -1544,7 +1575,7 @@ describe('machine', () => {
                       'invoke/EMITTABLE2[1]': {
                         cond: expect.any(Function),
                         transitions: [{ actions: [expect.any(Function)], guards: [] }],
-                      }
+                      },
                     },
                   },
                   sub: null,
@@ -1566,6 +1597,211 @@ describe('machine', () => {
           },
         },
       })
+    })
+
+    test('8.2: invoke inside state definition', async () => {
+      const { definition, stateCatalog, regionPaths } = getDefinitionAndCatalog(
+        {
+          types: {
+            events: {} as
+              | { type: 'event1' }
+              | { type: 'event2'; number: number }
+              | { type: 'event3' }
+              | { type: 'subEvent1' }
+              | { type: 'subEvent2' },
+          },
+          initContext: () => ({ count: 1 }),
+          services: {
+            increment: async (count: number) => count + 1,
+          },
+        },
+        ({ on, invoke, subStates, entryHook }) => ({
+          state1: [
+            invoke(
+              'increment',
+              { input: ({ c }) => c.count },
+              on(':done:', {
+                to: 'state2',
+                actions: ({ e, update }) => update({ count: e.output }),
+              }),
+              on(':error:', {
+                to: 'state3',
+                actions: ({ e }) => e.error,
+              }),
+              [
+                entryHook(({ invokeOutput, update }) => update({ count: invokeOutput })),
+                on('event1', { to: 'state2' }),
+              ],
+            ),
+          ],
+          state2: [
+            invoke(() => null),
+            invoke('increment', [
+              on(':childDone:', { to: 'state3' }),
+              subStates({
+                subState1: [on('subEvent1', { to: 'subState2' })],
+                subState2: null,
+              }),
+            ]),
+          ],
+          state3: null,
+        }),
+      )
+
+      expect(regionPaths).toEqual([])
+
+      expect([...stateCatalog.keys()]).toEqual([
+        '/state1',
+        '/state2',
+        '/state2/subState1',
+        '/state2/subState2',
+        '/state3',
+      ])
+
+      expect(definition).toEqual({
+        initial: 'state1',
+        stateOf: {
+          state1: {
+            def: {
+              ...DFL_NORM_ST_DEF_DEF,
+              pPath: '',
+              entryHooks: [expect.any(Function)],
+              invocations: [
+                {
+                  mainKey: 'increment',
+                  input: expect.any(Function),
+                  emittableETypesToListen: [],
+                  src: { type: 'string', value: 'increment' },
+                },
+              ],
+              ivkOutputIdx: 0,
+              ivkOutputKey: '/state1',
+              internalEvents: {
+                'invoke/:done:[0]': {
+                  cond: expect.any(Function),
+                  transitions: [{ to: 'state2', fullTo: '/state2', actions: [expect.any(Function)], guards: [] }],
+                },
+                'invoke/:error:[0]': {
+                  cond: expect.any(Function),
+                  transitions: [{ to: 'state3', fullTo: '/state3', actions: [expect.any(Function)], guards: [] }],
+                },
+                'invoke/:ivkResolved:[0]': {
+                  cond: expect.any(Function),
+                  transitions: [
+                    { to: ResolvedSymbol, fullTo: '/state1/:resolved:/', actions: [], guards: [] },
+                  ],
+                },
+              },
+              events: {
+                event1: [{ actions: [], guards: [], to: 'state2', fullTo: '/state2' }],
+              },
+            },
+            sub: null,
+          },
+          state2: {
+            def: {
+              ...DFL_NORM_ST_DEF_DEF,
+              pPath: '',
+              invocations: [
+                {
+                  mainKey: '/state2[0]',
+                  emittableETypesToListen: [],
+                  src: { type: 'function', value: expect.any(Function) },
+                },
+                {
+                  mainKey: 'increment',
+                  emittableETypesToListen: [],
+                  src: { type: 'string', value: 'increment' },
+                },
+              ],
+              ivkOutputIdx: 1,
+              ivkOutputKey: '/state2',
+              internalEvents: {
+                ':childDone:': {
+                  cond: expect.any(Function),
+                  transitions: [{ to: 'state3', fullTo: '/state3', actions: [], guards: [] }],
+                },
+                'invoke/:error:[0]': {
+                  cond: expect.any(Function),
+                  transitions: [{ actions: [expect.any(Function)], guards: [] }],
+                },
+                'invoke/:error:[1]': {
+                  cond: expect.any(Function),
+                  transitions: [{ actions: [expect.any(Function)], guards: [] }],
+                },
+                'invoke/:ivkResolved:[1]': {
+                  cond: expect.any(Function),
+                  transitions: [{ to: ResolvedSymbol, fullTo: '/state2/:resolved:/', actions: [], guards: [] }],
+                },
+              },
+            },
+            // @ts-expect-error: TODO: sub が null であるべきと推論されてしまう
+            sub: {
+              initial: 'subState1',
+              stateOf: {
+                subState1: {
+                  def: {
+                    ...DFL_NORM_ST_DEF_DEF,
+                    pPath: '/state2',
+                    ivkOutputIdx: -1,
+                    ivkOutputKey: '/state2',
+                    events: {
+                      subEvent1: [{ to: 'subState2', fullTo: '/state2/subState2', guards: [], actions: [] }],
+                    },
+                  },
+                  sub: null,
+                },
+                subState2: {
+                  def: {
+                    ...DFL_NORM_ST_DEF_DEF,
+                    pPath: '/state2',
+                    ivkOutputKey: '/state2',
+                    final: true,
+                  },
+                  sub: null,
+                },
+              },
+            },
+          },
+          state3: {
+            def: { ...DFL_NORM_ST_DEF_DEF, pPath: '', final: true },
+            sub: null,
+          },
+        },
+      })
+    })
+
+    test('8.3: stateDefinition多重定義1', async () => {
+      expect(() =>
+        getDefinitionAndCatalog(
+          {
+            types: { events: {} as { type: 'event1' } | { type: 'event2'; number: number } | { type: 'event3' } },
+            initContext: () => ({ count: 1 }),
+          },
+          ({ on, invoke }) => ({
+            state1: [invoke(() => null, [on('event2', { to: 'state2' })]), on('event1', { to: 'state2' })],
+            state2: null,
+          }),
+        ),
+      ).toThrow(/State definitions/)
+    })
+
+    test('8.4: stateDefinition多重定義2', async () => {
+      expect(() =>
+        getDefinitionAndCatalog(
+          {
+            types: { events: {} as { type: 'event1' } | { type: 'event2'; number: number } | { type: 'event3' } },
+            initContext: () => ({ count: 1 }),
+          },
+          ({ on, invoke }) => ({
+            state1: [
+              invoke(() => null, [on('event2', { to: 'state2' })]),
+              invoke(() => null, [on('event3', { to: 'state2' })]),
+            ],
+            state2: null,
+          }),
+        ),
+      ).toThrow(/another one in invoke/)
     })
 
     test('9.1: 不正な Transition: 通常イベント', async () => {
@@ -1671,6 +1907,7 @@ describe('machine', () => {
             def: {
               ...DFL_NORM_ST_DEF_DEF,
               pPath: '',
+              ivkOutputIdx: -1,
               internalEvents: {
                 ':childDone:': {
                   cond: expect.any(Function),
@@ -1691,6 +1928,7 @@ describe('machine', () => {
                   def: {
                     ...DFL_NORM_ST_DEF_DEF,
                     pPath: '/state1',
+                    ivkOutputIdx: -1,
                     internalEvents: {
                       ':childDone:': {
                         cond: expect.any(Function),
@@ -1708,6 +1946,7 @@ describe('machine', () => {
                         def: {
                           ...DFL_NORM_ST_DEF_DEF,
                           pPath: '/state1/subState1',
+                          ivkOutputIdx: -1,
                           events: {
                             event3: [
                               { to: 'subSubState2', fullTo: '/state1/subState1/subSubState2', guards: [], actions: [] },
@@ -1720,6 +1959,7 @@ describe('machine', () => {
                         def: {
                           ...DFL_NORM_ST_DEF_DEF,
                           pPath: '/state1/subState1',
+                          ivkOutputIdx: -1,
                           events: {
                             event3: [
                               {

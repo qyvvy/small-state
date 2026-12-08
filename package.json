@@ -1,6 +1,6 @@
 {
   "name": "small-state",
-  "version": "0.4.2",
+  "version": "0.5.0",
   "description": "A state machine inspired by XState.",
   "author": "qyvvy",
   "license": "MIT",

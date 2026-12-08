@@ -55,7 +55,7 @@ describe('runtime_utils', () => {
 
     describe('parallel', () => {
       test('1:', async () => {
-        const route = ['a', { parallel: 'aa', regions: { aa1: ['aa1a', 'aa1ab'], aa2: ['aa2a'], aa3: [] } }]
+        const route = ['a', { parallel: 'aa', pending: false, regions: { aa1: ['aa1a', 'aa1ab'], aa2: ['aa2a'], aa3: [] } }]
         expect(traverseStateRouteMatch(route, ['a'])).toEqual({
           isExhausted: true,
           endIdx: 1,
@@ -64,7 +64,7 @@ describe('runtime_utils', () => {
       })
 
       test('2:', async () => {
-        const route = ['a', { parallel: 'aa', regions: { aa1: ['aa1a', 'aa1ab'], aa2: ['aa2a'], aa3: [] } }]
+        const route = ['a', { parallel: 'aa', pending: false, regions: { aa1: ['aa1a', 'aa1ab'], aa2: ['aa2a'], aa3: [] } }]
         expect(traverseStateRouteMatch(route, ['a', 'aa'])).toEqual({
           isExhausted: true,
           endIdx: 2,
@@ -73,7 +73,7 @@ describe('runtime_utils', () => {
       })
 
       test('2.2:parallel でつまずいたら remaining がない', async () => {
-        const route = ['a', { parallel: 'aa', regions: { aa1: ['aa1a', 'aa1ab'], aa2: ['aa2a'], aa3: [] } }]
+        const route = ['a', { parallel: 'aa', pending: false, regions: { aa1: ['aa1a', 'aa1ab'], aa2: ['aa2a'], aa3: [] } }]
         expect(traverseStateRouteMatch(route, ['a', 'x'])).toEqual({
           isExhausted: false,
           endIdx: 1,
@@ -81,7 +81,7 @@ describe('runtime_utils', () => {
       })
 
       test('3:', async () => {
-        const route = ['a', { parallel: 'aa', regions: { aa1: ['aa1a', 'aa1ab'], aa2: ['aa2a'], aa3: [] } }]
+        const route = ['a', { parallel: 'aa', pending: false, regions: { aa1: ['aa1a', 'aa1ab'], aa2: ['aa2a'], aa3: [] } }]
         expect(traverseStateRouteMatch(route, ['a', 'aa', 'aa1'])).toEqual({
           isExhausted: true,
           endIdx: 3,
@@ -91,7 +91,7 @@ describe('runtime_utils', () => {
       })
 
       test('3.2:parallelでつまずいたら remaining はない', async () => {
-        const route = ['a', { parallel: 'aa', regions: { aa1: ['aa1a', 'aa1ab'], aa2: ['aa2a'], aa3: [] } }]
+        const route = ['a', { parallel: 'aa', pending: false, regions: { aa1: ['aa1a', 'aa1ab'], aa2: ['aa2a'], aa3: [] } }]
         expect(traverseStateRouteMatch(route, ['a', 'aa', 'x'])).toEqual({
           isExhausted: false,
           endIdx: 2,
@@ -99,7 +99,7 @@ describe('runtime_utils', () => {
       })
 
       test('4:', async () => {
-        const route = ['a', { parallel: 'aa', regions: { aa1: ['aa1a', 'aa1ab'], aa2: ['aa2a'], aa3: [] } }]
+        const route = ['a', { parallel: 'aa', pending: false, regions: { aa1: ['aa1a', 'aa1ab'], aa2: ['aa2a'], aa3: [] } }]
         expect(traverseStateRouteMatch(route, ['a', 'aa', 'aa1', 'aa1a'])).toEqual({
           isExhausted: true,
           endIdx: 4,
@@ -109,7 +109,7 @@ describe('runtime_utils', () => {
       })
 
       test('4.2:', async () => {
-        const route = ['a', { parallel: 'aa', regions: { aa1: ['aa1a', 'aa1ab'], aa2: ['aa2a'], aa3: [] } }]
+        const route = ['a', { parallel: 'aa', pending: false, regions: { aa1: ['aa1a', 'aa1ab'], aa2: ['aa2a'], aa3: [] } }]
         expect(traverseStateRouteMatch(route, ['a', 'aa', 'aa1', 'x'])).toEqual({
           isExhausted: false,
           endIdx: 3,
@@ -119,7 +119,7 @@ describe('runtime_utils', () => {
       })
 
       test('4.3:超過', async () => {
-        const route = ['a', { parallel: 'aa', regions: { aa1: ['aa1a', 'aa1ab'], aa2: ['aa2a'], aa3: [] } }]
+        const route = ['a', { parallel: 'aa', pending: false, regions: { aa1: ['aa1a', 'aa1ab'], aa2: ['aa2a'], aa3: [] } }]
         expect(traverseStateRouteMatch(route, ['a', 'aa', 'aa1', 'aa1a', 'aa1ab', 'aa1abb'])).toEqual({
           isExhausted: false,
           endIdx: 5,
@@ -129,7 +129,7 @@ describe('runtime_utils', () => {
       })
 
       test('5:', async () => {
-        const route = ['a', { parallel: 'aa', regions: { aa1: ['aa1a', 'aa1ab'], aa2: ['aa2a'], aa3: [] } }]
+        const route = ['a', { parallel: 'aa', pending: false, regions: { aa1: ['aa1a', 'aa1ab'], aa2: ['aa2a'], aa3: [] } }]
         expect(traverseStateRouteMatch(route, ['a', 'aa', 'aa3'])).toEqual({
           isExhausted: true,
           endIdx: 3,

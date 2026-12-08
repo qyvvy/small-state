@@ -3,7 +3,7 @@ import { sleep } from 'bun'
 import type { EmitFn, ServiceFn } from '../../../machine/m.types'
 import { defServiceFn, makeMachine } from '../../../machine/machine'
 import { waitFor } from '../../../tools/waitFor'
-import { makeRuntime } from '../../Runtime'
+import { makeRuntime, runMachine } from '../../Runtime'
 
 describe('rt_main_invoke', () => {
   // 非同期処理をテスト側で任意に操作するヘルパー
@@ -178,6 +178,126 @@ describe('rt_main_invoke', () => {
     expect(rt.stateValue).toBe('/searching')
     expect(src).toHaveBeenCalledTimes(1)
     expect(src.mock.calls[0]![0]).toEqual({ query: 'hello' })
+  })
+
+  describe('invoke内に stateDefinition を定義', () => {
+    beforeEach(() => {
+      calledLog = []
+      calledEvents = {}
+      calledInvokeOutputs = {}
+    })
+
+    let calledLog: string[] = []
+    let calledEvents: Record<string, any> = {}
+    let calledInvokeOutputs: Record<string, any> = {}
+    const called =
+      (key: string) =>
+        (arg: any) => {
+          calledLog.push(key)
+          calledEvents[key] = structuredClone(arg.event)
+          calledInvokeOutputs[key] = structuredClone(arg.invokeOutput)
+          return true
+        }
+
+    const machine = makeMachine(
+      {
+        types: {
+          events: {} as { type: 'next' }
+        },
+        initContext: () => ({ trace: [] as string[] })
+      },
+      ({ invoke, on, subStates, entryHook, exitHook }) => ({
+        first: [
+          invoke(
+            async () => 5,
+            on(':done:', { actions: called('first:done') }),
+            [
+              entryHook(called('first:entry')),
+              exitHook(called('first:exit')),
+              on('next', {
+                actions: called('first:next'),
+                guard: called('first:next-guard'),
+                to: 'second',
+              })
+            ]
+          ),
+        ],
+        second: [
+          entryHook(called('second:entry')),
+          on('next', { to: 'third', actions: called('second:next') })
+        ],
+        third: [
+          invoke(
+            () => 8,
+            [
+              on(':childDone:', { to: 'fourth', actions: called('third:childDone'), guard: called('third:childDone-guard') }),
+              entryHook(called('third:entry')),
+              subStates({
+                sub1: [on('next', { to: 'sub2', actions: called('third:sub1-action'), guard: called('third:sub1-guard') })],
+                sub2: null,
+              })
+            ]
+          )
+        ],
+        fourth: null,
+      }),
+    )
+
+    test('0:secondまで', async () => {
+      const rt = runMachine(machine)
+      expect(rt.stateValue).toBe('/first:PENDING')
+      expect(calledLog).toEqual([])
+
+      await waitFor(rt, (ss) => ss.stateValue === '/first')
+      expect(calledLog).toEqual(['first:done', 'first:entry'])
+
+      expect(calledEvents['first:done']).toEqual({ type: ':done:', output: 5 })
+      expect(calledInvokeOutputs['first:done']).toEqual(undefined)
+
+      expect(calledEvents['first:entry']).toEqual({ type: ':init:' })
+      expect(calledInvokeOutputs['first:entry']).toEqual(5)
+
+      rt.send({ type: 'next' })
+      expect(rt.stateValue).toBe('/second')
+      expect(calledEvents['first:exit']).toEqual({ type: 'next' })
+      expect(calledInvokeOutputs['first:exit']).toEqual(5)
+      expect(calledInvokeOutputs['second:entry']).toEqual(undefined)
+    })
+
+    test('0:third', async () => {
+      const rt = runMachine(machine)
+
+      await waitFor(rt, (ss) => ss.stateValue === '/first')
+      rt.send({ type: 'next' })
+      rt.send({ type: 'next' })
+      expect(rt.stateValue).toBe('/third/sub1')
+
+      expect(calledEvents['third:entry']).toEqual({ type: 'next' })
+      expect(calledInvokeOutputs['third:entry']).toEqual(8)
+
+      rt.send({ type: 'next' })
+      expect(calledInvokeOutputs['third:sub1-guard']).toEqual(8)
+      expect(calledInvokeOutputs['third:sub1-action']).toEqual(8)
+      expect(calledInvokeOutputs['third:childDone']).toEqual(8)
+      expect(rt.stateValue).toBe('/fourth')
+      expect(rt.runtimeStatus).toBe('done')
+
+      expect(calledLog).toEqual([
+        'first:done',
+        'first:entry',
+        'first:next-guard',
+        'first:next',
+        'first:exit',
+        'second:entry',
+        'second:next',
+        'third:entry',
+        'third:sub1-guard',
+        'third:sub1-action',
+        'third:childDone-guard',
+        'third:childDone',
+      ])
+    })
+
   })
 
   describe('4.invoke のキャンセル', () => {
