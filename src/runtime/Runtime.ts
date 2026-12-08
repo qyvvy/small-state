@@ -210,6 +210,7 @@ export class Runtime<M extends AnyMachine> {
     event: Ex,
     internalEPayload?: InternalEPayload,
   ) {
+    if (this.#snapshot.runtimeStatus !== 'active') return
     if (event === STOP_EVENT) {
       this.#dispose()
       return this.#buildAndSetSnapshot(this.#realContext, false, 'stopped')()
