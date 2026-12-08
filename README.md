@@ -375,6 +375,7 @@ Since `loggedIn` is defined as `null`, it acts as a final state. The machine sto
 
 - `makeMachine(config, states): Machine` - Creates a machine definition.
 - `makeRuntime(machine, option?): Runtime` - Creates an executable runtime instance for a machine.
+- `runMachine(machine, option?): Runtime` - Creates a runtime and returns it already started.
 
 
 ### Reserved Event Types
@@ -583,6 +584,15 @@ Creates an executable runtime instance for a machine. Creating a runtime does no
   - `input?: () => I`
     - Function returning input data passed to machine `input`. Accessible across initializers (`initContext`) and execution callbacks.
     - Intended for static reference data; mutating input state internally is discouraged.
+
+
+### `runMachine<M extends AnyMachine>(machine: M, options?: RuntimeOptions & { onPreStart?: (runtime: Runtime<M>) => void }): Runtime`
+
+A shorthand function that creates a runtime and returns it in a `.start()`ed state. It accepts an additional `onPreStart` option.
+
+- `onPreStart?` - A hook function executed right before the runtime is started with `.start()`.
+  - This is useful for setting up `.onEmitted` or `.subscribe` on the runtime beforehand.
+
 
 Runtime instances expose the following members:
 

@@ -370,6 +370,7 @@ idle 内で LOGIN_SUCCESS を受け取ると、定義に従い "loggedIn" ステ
 
 - `makeMachine(config, states): Machine` - マシンを作る。
 - `makeRuntime(machine, option?): Runtime` - マシンを実際に動かすランタイムを作る。
+- `runMachine(machine, option?): Runtime` - ランタイムを作り start させた状態で返す。
 
 
 ### 予約されているイベントタイプ
@@ -580,6 +581,15 @@ entryHook や exitHook や on で使うことができる ActionFn の第一引�
   - `input?: () => I`
     - ランタイム作成時にマシンの input に設定される値を返す関数。この値は initContext でも使うことができ、マシンのあらゆる文脈から参照することができる。
     - あくまで参照用の値として使い、マシン側からこの値を変更するのは避けるべきである。
+
+
+### `runMachine<M extends AnyMachine>(machine: M, options?: RuntimeOptions & { onPreStart?: (runtime: Runtime<M>) => void }): Runtime`
+
+ランタイムを作り、 .start させた状態で返すショートハンド。追加のオプション `onPreStart` を持つ。
+
+- `onPreStart?` - ランタイムが .start させる直前に実行されるフック関数。
+  - ランタイムの `.onEmitted` や `.subscribe` を実行するのに使うとよい。
+
 
 Runtime は以下のメンバーを持つ:
 

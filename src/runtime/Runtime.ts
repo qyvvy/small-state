@@ -63,6 +63,12 @@ export function makeRuntime<M extends AnyMachine>(machine: M, options?: RuntimeO
   return runtime
 }
 
+export function runMachine<M extends AnyMachine>(machine: M, options?: RuntimeOptions<M> & { onPreStart?: (runtime: Runtime<M>) => void }) {
+  const runtime = new Runtime(machine, options)
+  options?.onPreStart?.(runtime)
+  return runtime.start()
+}
+
 const STOP_EVENT = { type: 'system/stop' as const }
 
 type O_ExtractEvent<EM extends EmittableEvent, EMt extends EM['type']> = EM extends { type: EMt }
