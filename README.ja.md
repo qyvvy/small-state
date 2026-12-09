@@ -24,6 +24,233 @@ npm i small-state
 状態と条件が複雑なものを扱うとき、プログラミングミスが減り、見通しがよくなり、威力を発揮する。
 
 
+## Guide
+
+### on, entryHook, exitHook
+
+```ts
+const powerMachine = makeMachine({}, ({ on, entryHook, exitHook }) => ({
+  OFF: [
+    entryHook(() => console.log('Entering OFF state')),
+    exitHook(() => console.log('Exiting OFF state')),
+    on('turnOn', { to: 'ON' })
+  ],
+  ON: [
+    entryHook(() => console.log('Entering ON state')),
+    exitHook(() => console.log('Exiting ON state')),
+    on('turnOff', { to: 'OFF' })
+  ]
+}))
+```
+
+`on` はイベント名とオブジェクトを受け取る。`send` された該当イベントに反応して `to` プロパティで状態を遷移させたり、`actions` プロパティで何らかの副作用を発生させる。<br>
+システムが用意した特別なイベント名として ':always:' などがある。これらはマシンが特定の状態になったときに発火する。<br>
+`entryHook`, `exitHook` はそのイベントに入場したときと退場したときに副作用を起こさせる。
+
+### subStates
+
+```ts
+const orderMachine = makeMachine({}, ({ on, subStates }) => ({
+  idle: [
+    on('start', { to: '/processing/payment' })
+  ],
+  processing: [
+    subStates({
+      payment: [
+        on('paymentSuccess', { to: 'shipping' })
+      ],
+      shipping: [
+        on('shipped', { to: '/completed' })
+      ]
+    })
+  ],
+  completed: null,
+}))
+```
+
+`subStates` はネストした状態を作る。<br>
+ネストした状態から直接親の状態を遷移先に指定するには '/completed' のように '/' をプレフィクスして絶対パスにして指定する必要がある。
+
+### parallel
+
+```ts
+const checkoutMachine = makeMachine({}, ({ on, parallel }) => ({
+  cart: [
+    on('checkout', { to: 'checkout' })
+  ],
+  checkout: [
+    parallel({
+      payment: [{
+        processing: [
+          on('paymentSuccess', { to: 'completed' }),
+          on('paymentFailed', { to: 'failed' }),
+        ],
+        completed: null,
+        failed: null,
+      }],
+      delivery: [{
+        checking: [
+          on('addressValid', { to: 'confirmed' }),
+          on('addressInvalid', { to: 'invalid' }),
+        ],
+        confirmed: null,
+        invalid: null,
+      }],
+    }),
+    on(':childDone:', { to: 'finished' })
+  ],
+  finished: null,
+}))
+```
+
+`parallel` を指定しているステートに入ると、並行した複数のステートを同時に持つことができる。この例だと `snapshot.states` は `['/checkout/payment/processing', '/checkout/delivery/checking']` になる。<br>
+平行なすべての parallel 子ステートが final になったとき特別なイベント ':childDone:' が発火する。<br>
+
+※親ステートを直接 parallel にすることは今のところできない。<br>
+※parallel のAPIには不満があるので将来変更する可能性がある。
+
+### invoke
+
+small-state の処理は同期的に行われるのでほぼすべての場所で非同期関数を指定できない。<br>
+ただし、invoke と services には非同期関数を指定することができる。
+
+```ts
+async function fetchUser(userId: string) {
+  const res = await fetch(`https://example.com/users/${userId}`)
+  if (!res.ok) {
+    throw new Error('API Error')
+  }
+  return res.json()
+}
+
+const userMachine = makeMachine({
+  initContext: () => ({
+    userId: '1',
+    user: null as any,
+    error: null as string | null,
+  }),
+  services: {
+    fetchUser
+  }
+}, ({ on, invoke }) => ({
+  idle: [
+    on('fetch', { to: 'loading' })
+  ],
+  loading: [
+    invoke(
+      'fetchUser',
+      { input: ({ c }) => c.userId },
+      on(':done:', { to: 'success', actions: ({ e, update }) => update({ user: e.output }) }),
+      on(':error:', { to: 'failure', actions: ({ e, update }) => update({ error: String(e.error) }) }),
+    )
+  ],
+  success: [
+    on('fetch', { to: 'loading' })
+  ],
+  failure: [
+    on('retry', { to: 'loading' })
+  ]
+}))
+```
+
+invoke の第一引数には services に設定した名前か、または非同期関数を直接指定できる。<br>
+オプション `input` でその関数に渡す値を指定できる。<br>
+特別なイベント名 ':done:' と ':error:' で非同期処理の完了時と失敗時の処理を指定できる。
+
+```ts
+const machine = makeMachine({
+  types: {
+    events: {} as
+      | { type: 'start' }
+      | { type: 'cancel' }
+      | { type: 'decide', targetId: number }
+      | { type: 'close' }
+  },
+  services: {
+    fetchAllTabIds,
+  }
+}, ({ on, invoke }) => ({
+  idle: [
+    on('start', { to: 'processing' })
+  ],
+  processing: [
+    invoke('fetchAllTabIds', [
+      on('cancel', { to: 'idle' }),
+      on('decide', {
+        to: 'finished', actions: ({ update, e, invokeOutput }) => {
+          update(doSomething(e.targetId, invokeOutput))
+        }
+      })
+    ])
+  ],
+  finished: [
+    on('close', { to: 'idle' })
+  ]
+}))
+```
+
+invoke の結果をいちいち context に代入したくないときには、invoke の末尾の引数にステート定義配列を指定することで、その中で invoke の結果を `invokeOutput` として参照することができる。`invokeOutput` はそのステートを抜けると初期化される。<br>
+invoke に同期的な関数を指定することもできるので、単純にそのステート内でしか使わない値を用意するのにも使える。
+
+```ts
+const childMachine = makeMachine({
+  types: {
+    emittable: {} as { type: 'updated', count: number }
+  },
+  initContext: () => ({
+    count: 0,
+  })
+}, ({ on }) => ({
+  active: [
+    on('increment', {
+      actions: [
+        ({ update, c }) => update({ count: c.count++ }),
+        ({ emit, c: { count } }) => emit({ type: 'updated', count })
+      ]
+    }),
+    on('reset', { actions: ({ update }) => update({ count: 0 }) })
+  ]
+}))
+
+const parentMachine = makeMachine({
+  services: {
+    child: childMachine,
+  },
+  initContext: () => ({ childCount: 0 })
+}, ({ on, invoke }) => ({
+  running: [
+    invoke(
+      'child',
+      on('updated', { actions: ({ update, e }) => update({ childCount: e.count }) })
+    ),
+    on('incrementChild', { actions: ({ sendTo }) => sendTo('child', { type: 'increment' }) })
+  ],
+}))
+```
+
+invoke にマシンを指定することもできる。マシンを services に登録した場合、親マシンから sendTo にその名前を指定することで子にイベントを送ることができる。<br>
+子は emit によって親にイベントを送ることができる。子が送ったイベントは invoke 内の `on` を通じて受け取ることができる。<br>
+この例では親は子に `sendTo` で 'increment' イベントを送り、子は親に 'updated' を emit し、親は invoke 内でそれを受け取っている。
+
+### Runtime
+
+```ts
+const someRt = makeRuntime(someMachine)
+someRt.subscribe((ss) => {
+  if (ss.runtimeStatus === 'done') {
+    console.log(ss.output)
+    return
+  }
+})
+someRt.start()
+```
+
+マシン定義を makeRuntime に与えるとランタイムが得られる。<br>
+ランタイムは `.getSnapshot()` を呼ぶとそのときの状態のスナップショットを呼ぶことができる。<br>
+`.subscribe` を使うとスナップショットが更新されるたびにそのときのスナップショットを確認できる。<br>
+ランタイムは作っただけではまだ動いておらず、 `.start()` して初めて動く。初めから動いている状態で作りたければ代わりに `runMachine` を使うこと。
+
+
 ## Sample
 
 Modal Window:
@@ -138,7 +365,10 @@ const loginMachine = makeMachine(
     name: 'login',
     types: {
       context: {} as { failedAttempts: number },
-      events: {} as { type: 'LOGIN_FAILED' } | { type: 'LOGIN_SUCCESS' } | { type: 'UNLOCK' },
+      events: {} as
+        | { type: 'LOGIN_FAILED' }
+        | { type: 'LOGIN_SUCCESS' }
+        | { type: 'UNLOCK' },
     },
     initContext: () => ({ failedAttempts: 0 }),
   },

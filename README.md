@@ -27,6 +27,233 @@ A Finite State Machine is a computational model defined by a finite number of st
 When the machine is in a specific state and an event is sent to it, it executes the specified logic for that event, updates its internal context/state, and optionally transitions to another state.<br>
 When dealing with complex states and conditional branching, state machines demonstrate immense value by reducing programming bugs and improving code readability.
 
+## Guide
+
+### on, entryHook, exitHook
+
+```ts
+const powerMachine = makeMachine({}, ({ on, entryHook, exitHook }) => ({
+  OFF: [
+    entryHook(() => console.log('Entering OFF state')),
+    exitHook(() => console.log('Exiting OFF state')),
+    on('turnOn', { to: 'ON' })
+  ],
+  ON: [
+    entryHook(() => console.log('Entering ON state')),
+    exitHook(() => console.log('Exiting ON state')),
+    on('turnOff', { to: 'OFF' })
+  ]
+}))
+```
+
+`on` takes an event name and an object. In response to a `send` of that event, it transitions states via the `to` property or triggers side effects via the `actions` property.<br>
+Special event names provided by the system include ':always:'. These fire when the machine enters certain states or conditions.<br>
+`entryHook` and `exitHook` trigger side effects when entering and exiting a state.
+
+### subStates
+
+```ts
+const orderMachine = makeMachine({}, ({ on, subStates }) => ({
+  idle: [
+    on('start', { to: '/processing/payment' })
+  ],
+  processing: [
+    subStates({
+      payment: [
+        on('paymentSuccess', { to: 'shipping' })
+      ],
+      shipping: [
+        on('shipped', { to: '/completed' })
+      ]
+    })
+  ],
+  completed: null,
+}))
+```
+
+`subStates` creates nested states.<br>
+To specify a parent or outer state directly as a transition target from a nested state, prefix it with '/' as an absolute path, such as '/completed'.
+
+### parallel
+
+```ts
+const checkoutMachine = makeMachine({}, ({ on, parallel }) => ({
+  cart: [
+    on('checkout', { to: 'checkout' })
+  ],
+  checkout: [
+    parallel({
+      payment: [{
+        processing: [
+          on('paymentSuccess', { to: 'completed' }),
+          on('paymentFailed', { to: 'failed' }),
+        ],
+        completed: null,
+        failed: null,
+      }],
+      delivery: [{
+        checking: [
+          on('addressValid', { to: 'confirmed' }),
+          on('addressInvalid', { to: 'invalid' }),
+        ],
+        confirmed: null,
+        invalid: null,
+      }],
+    }),
+    on(':childDone:', { to: 'finished' })
+  ],
+  finished: null,
+}))
+```
+
+Entering a state with `parallel` lets you hold multiple parallel states simultaneously. In this example, `snapshot.states` becomes `['/checkout/payment/processing', '/checkout/delivery/checking']`.<br>
+When all parallel child states reach a final state, the special event ':childDone:' fires.<br>
+
+Note: A top-level/parent state cannot currently be made parallel directly.<br>
+Note: The parallel API is not ideal and may change in the future.<br>
+
+### invoke
+
+Because small-state runs synchronously, async functions cannot be used in almost all places.<br>
+However, async functions can be used in `invoke` and `services`.
+
+```ts
+async function fetchUser(userId: string) {
+  const res = await fetch(`https://example.com/users/${userId}`)
+  if (!res.ok) {
+    throw new Error('API Error')
+  }
+  return res.json()
+}
+
+const userMachine = makeMachine({
+  initContext: () => ({
+    userId: '1',
+    user: null as any,
+    error: null as string | null,
+  }),
+  services: {
+    fetchUser
+  }
+}, ({ on, invoke }) => ({
+  idle: [
+    on('fetch', { to: 'loading' })
+  ],
+  loading: [
+    invoke(
+      'fetchUser',
+      { input: ({ c }) => c.userId },
+      on(':done:', { to: 'success', actions: ({ e, update }) => update({ user: e.output }) }),
+      on(':error:', { to: 'failure', actions: ({ e, update }) => update({ error: String(e.error) }) }),
+    )
+  ],
+  success: [
+    on('fetch', { to: 'loading' })
+  ],
+  failure: [
+    on('retry', { to: 'loading' })
+  ]
+}))
+```
+
+The first argument to `invoke` can be a name registered in `services` or an async function passed directly.<br>
+You can specify the value passed to the function with the `input` option.<br>
+You can define handlers for async completion and failure using the special event names ':done:' and ':error:'.
+
+```ts
+const machine = makeMachine({
+  types: {
+    events: {} as
+      | { type: 'start' }
+      | { type: 'cancel' }
+      | { type: 'decide', targetId: number }
+      | { type: 'close' }
+  },
+  services: {
+    fetchAllTabIds,
+  }
+}, ({ on, invoke }) => ({
+  idle: [
+    on('start', { to: 'processing' })
+  ],
+  processing: [
+    invoke('fetchAllTabIds', [
+      on('cancel', { to: 'idle' }),
+      on('decide', {
+        to: 'finished', actions: ({ update, e, invokeOutput }) => {
+          update(doSomething(e.targetId, invokeOutput))
+        }
+      })
+    ])
+  ],
+  finished: [
+    on('close', { to: 'idle' })
+  ]
+}))
+```
+
+When you don't want to assign the result of invoke into context every time, you can pass a state definition array as the trailing argument to invoke and reference the result as `invokeOutput` inside it. `invokeOutput` is reset when exiting that state.<br>
+Since you can also pass a synchronous function to invoke, this is also useful for preparing a value used only within that state.
+
+```ts
+const childMachine = makeMachine({
+  types: {
+    emittable: {} as { type: 'updated', count: number }
+  },
+  initContext: () => ({
+    count: 0,
+  })
+}, ({ on }) => ({
+  active: [
+    on('increment', {
+      actions: [
+        ({ update, c }) => update({ count: c.count++ }),
+        ({ emit, c: { count } }) => emit({ type: 'updated', count })
+      ]
+    }),
+    on('reset', { actions: ({ update }) => update({ count: 0 }) })
+  ]
+}))
+
+const parentMachine = makeMachine({
+  services: {
+    child: childMachine,
+  },
+  initContext: () => ({ childCount: 0 })
+}, ({ on, invoke }) => ({
+  running: [
+    invoke(
+      'child',
+      on('updated', { actions: ({ update, e }) => update({ childCount: e.count }) })
+    ),
+    on('incrementChild', { actions: ({ sendTo }) => sendTo('child', { type: 'increment' }) })
+  ],
+}))
+```
+
+You can also pass a machine to `invoke`. When a machine is registered in `services`, the parent machine can send events to the child using `sendTo` with that service name.<br>
+The child can send events to the parent via `emit`, and the parent can receive them through `on` inside `invoke`.<br>
+In this example, the parent sends an 'increment' event to the child via `sendTo`, the child emits 'updated' to the parent, and the parent receives it inside `invoke`.
+
+### Runtime
+
+```ts
+const someRt = makeRuntime(someMachine)
+someRt.subscribe((ss) => {
+  if (ss.runtimeStatus === 'done') {
+    console.log(ss.output)
+    return
+  }
+})
+someRt.start()
+```
+
+Passing a machine definition to `makeRuntime` gives you a runtime.<br>
+Calling `.getSnapshot()` on the runtime returns a snapshot of its state at that moment.<br>
+Using `.subscribe` lets you inspect the snapshot whenever it updates.<br>
+A newly created runtime does not run until `.start()` is called; if you want it already running upon creation, use `runMachine` instead.
+
+
 
 ## Sample
 
@@ -142,7 +369,10 @@ const loginMachine = makeMachine(
     name: 'login',
     types: {
       context: {} as { failedAttempts: number },
-      events: {} as { type: 'LOGIN_FAILED' } | { type: 'LOGIN_SUCCESS' } | { type: 'UNLOCK' },
+      events: {} as
+        | { type: 'LOGIN_FAILED' }
+        | { type: 'LOGIN_SUCCESS' }
+        | { type: 'UNLOCK' },
     },
     initContext: () => ({ failedAttempts: 0 }),
   },
