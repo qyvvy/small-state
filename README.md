@@ -714,8 +714,8 @@ The following helper functions are provided in `tools`:
   - When all regions reach final states, the parent state's `':childDone:'` event fires (if defined).
     - If final states inside regions return values, the `output` object of `':childDone:'` will contain Region names as keys and returned final values as dictionary entries. Unreturned region final values are omitted.
   - NOTE: The `parallel` API structure may change in future releases.
-- `invoke(service, config?, ...events, stateDefinition?)`
-  - When entering the state, if the state is not `final`, starts the function or machine specified in the `service` argument.
+- `invoke(srcService, config?, ...events, stateDefinition?)`
+  - When entering the state, if the state is not `final`, starts the function or machine specified in the `srcService` argument.
     - If `final` is set on the state, `invoke` is ignored.
     - Multiple `invoke` calls can be specified for a single state.
   - The variadic `...events` argument accepts events in the `on(...)` format. You can receive events emitted from the service, or specify handlers for completion and errors.
@@ -726,15 +726,17 @@ The following helper functions are provided in `tools`:
   - The `stateDefinition` argument is an array inside which you can define `on(...)`, `entryHook(...)`, `exitHook(...)`, `subState(...)`, and `parallel(...)`.
     - Processing moves into these after the `invoke` finishes and the `':done:'` event fires, and they are treated as the state's definition. When this is defined, you cannot write state definitions outside the `invoke` or inside other `invoke` calls in the same state.
     - Inside this definition, functions can access the `invokeOutput` property. `invokeOutput` stores the output of that `invoke` and can be referenced until exiting that state.
+    - **Known issue: Inside the 3rd element of this array, the type of `invokeOutput` cannot be inferred properly. If it becomes `unknown`, change the order of the definitions.**
 
-- Argument `service`
-  - The `service` argument can be a machine or function passed directly, or a service name registered in `services` of `makeMachine`'s `MachineConfig`.
+- Argument `srcService`
+  - The `srcService` argument can be a machine or function passed directly, or a service name registered in `services` of `makeMachine`'s `MachineConfig`.
   - When passing a function literal, defining it to take arguments breaks type inference; in that case, wrap the function with `defServiceFn` and specify types on the function's arguments.
   - Service functions receive four arguments (`input: InvocationInput, emit: Emit, listen: Listen, signal: AbortSignal`), and their return value is used as the `output` of the `':done:'` event.
     - However, if the service function returns a function, the `':done:'` event does not fire. That returned function is treated as a cleanup function and runs when exiting that state.
     - Events sent or received via `emit` or `listen` will have types uniquely defined by this function rather than parent events.
     - Four arguments passed to a service function:
-      - `input: InvocationInput` - The value passed from `config`'s `input`.
+      - `input: InvocationInput`
+        - The value passed from `config`'s `input`. If `input` is not defined, `CommonArgs` is passed instead, though note that at the type level it is typed as `any` (you can re-specify it using `as` or similar).
       - `emit: (event: EmittableEvent) => void`
         - A function used to communicate from child to parent. Event objects passed to this function can be subscribed to via the `...events` argument.
         - The event types that can be passed here are not the parent's `Event`, but events uniquely defined by this function itself.
@@ -745,7 +747,9 @@ The following helper functions are provided in `tools`:
         - An object to internally detect whether this function has already been treated as stopped. When `signal.aborted` is `true`, the function is treated as stopped due to reasons such as exiting the state.
 - Argument `config` - An optional configuration object. It can have the following properties:
   - `input?: (args: CommonArgs) => InvocationInput`
-    - The return value of this function can be used as the `input` value for `service`. It can be of any type.
+    - The return value of this function can be used as the `input` value for `srcService`. It can be of any type.
+    - When this is omitted, `CommonArgs` is passed instead for convenience, but TypeScript will not properly infer the passed type, so specify it manually using `as` or similar.
+      - NOTE: What is passed when `input` is omitted may change in a future version.
   - `subKey?: string|number`
     - Required when starting multiple instances of the same service name among services registered in `services`. Otherwise, an error occurs.
     - This is because named services are started under that name and cannot be started multiple times under the same name; this option works around that.
@@ -783,6 +787,7 @@ Most callback functions receive an object matching `CommonArgs` as their first p
     - While functions with side effects can technically be passed via `input`, side effects should ideally be dispatched via `emit`.
 - `invokeOutput`
     - Valid only within processing inside the `stateDefinition` argument of an `invoke` call. You can reference the output of the `invoke` through this property.
+    - Known issue: Inside the 3rd element of `invoke`'s `stateDefinition` array argument, the type of `invokeOutput` cannot be inferred properly. If it becomes `unknown`, change the order of the definitions.
 
 Callback parameters of this form are supplied to:
 - `MachineConfig` functions (`output`, `guard`, `actions`, `guards` params, `invoke` input, `final`).
@@ -798,7 +803,7 @@ First-argument objects passed to `ActionFn` handlers in `entryHook`, `exitHook`,
     - Define types on `MachineConfig.types.emittable`.
   - Subscribed externally on runtimes via `runtime.onEmitted`.
   - If emitted from invoked services, parent machines can subscribe using `on` handlers inside `invoke`.
-- `sendTo: (service: string, subKey?: string|number, event: EventOfService) => void`
+- `sendTo: (serviceName: string, subKey?: string|number, event: EventOfService) => void`
   - Dispatches events to active invoked machine or service function targets.
   - Target events must match acceptable send events for machines or registered `listen` handlers for service functions.
   - Can only target services registered in `MachineConfig.services` (cannot target inline literal functions/machines).

@@ -373,7 +373,7 @@ type O_InferIvkSrcTypes<Src, S extends ServiceRecord> =
 
 // Overloads:
 /**
- * @param service - invocation target: Machine | function | service-name
+ * @param srcService - invocation source: Machine | function | service-name
  * @param {Object} [config] - invocation config
  * @param {string|number} [config.subKey]
  * @param {function} [config.input]
@@ -388,10 +388,12 @@ function invoke<
   const G extends Record<string, Placeholder>,
   const A extends Record<string, Placeholder>,
   S extends ServiceRecord,
-  Src extends keyof S | InvokeSrcExpr<[SrcInput] extends [never] ? any : SrcInput>,
+  Src extends keyof S | InvokeSrcExpr<[SrcInput] extends [never]
+    ? any // FnBaseParams にしようとしても unknown になる
+    : SrcInput>,
   SrcInput = never,
 >(
-  service: Src,
+  srcService: Src,
   ...args:
     | [
       config: InvokeConfig<C, E, I, S, Src, SrcInput>,
@@ -431,7 +433,7 @@ function invoke<
     InvokeSymbol,
     (() => null) as X_DefTypeRefluxer<C, E, I, EM, any, G, A, S>,
     null,
-    service as X_HiddenImpl,
+    srcService as X_HiddenImpl,
     config as X_HiddenImpl,
     events as X_HiddenImpl,
     stDef as X_HiddenImpl,
