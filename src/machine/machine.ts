@@ -322,7 +322,7 @@ type InvocationEvents<
     NoInfer<X_DefTypeRefluxer<C, Expand<DoneEBody<TSrcTypes['O']>>, I, EM, Oi, G, A, S, never>>,
     X_HiddenImpl,
   ] // on
-  | readonly [string, X_DefTypeRefluxer<C, ErrorEBody, I, EM, Oi, G, A, S, never>, X_HiddenImpl] // on
+  | readonly [string, X_DefTypeRefluxer<C, Expand<ErrorEBody>, I, EM, Oi, G, A, S, never>, X_HiddenImpl] // on
 
   // マシン対象時、EM が any であっても builtin を補完に表示させる
   // :done: と EmittableEvent を混ぜさせない
