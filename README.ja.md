@@ -710,8 +710,8 @@ idle 内で LOGIN_SUCCESS を受け取ると、定義に従い "loggedIn" ステ
   - すべての Region が最終状態になったとき、親に `':childDone:'` イベントが設定されているならそれが発火する。
     - Region の子ステートに final が設定され、戻り値が設定されている場合、`':childDone:'` イベントの `output` は Region 名をキー、final の戻り値を値にした辞書が設定される。final に戻り値が設定されていなければその Region のプロパティは設定されない。
   - NOTE: この parallel の API は気に入っていないので将来的に変更される可能性がある。
-- `invoke(service, config?, ...events, stateDefinition?)`
-  - そのステートに入ったとき、そのステートが final でないなら `service` 引数に指定された関数やマシンを起動させる。
+- `invoke(srcService, config?, ...events, stateDefinition?)`
+  - そのステートに入ったとき、そのステートが final でないなら `srcService` 引数に指定された関数やマシンを起動させる。
     - そのステートに final が設定されている場合、invoke は無視される。
     - 1つのステートにつき複数の invoke を指定することもできる。
   - 可変長の `...events` 引数には `on(...)` 形式でイベントを設定できる。サービスから emit されたイベントを受け取ったり、終了時やエラー時の処理を指定できる。
@@ -722,15 +722,17 @@ idle 内で LOGIN_SUCCESS を受け取ると、定義に従い "loggedIn" ステ
   - 引数 `stateDefinition` は配列であり、内部に `on(...)` `entryHook(..)` `exitHook(...)` `subState(...)` `parallel(...)` を定義することができる。
     - これらには invoke 処理が終了し、 `:done:` イベントが発火した後に処理が移り、そのステートの定義として扱われる。これが定義されている場合、他の invoke や invoke の外側にステートの定義を記述することはできない。
     - この中では関数内で `invokeOutput` プロパティを参照することができる。`invokeOutput` にはその invoke の出力が保存されており、そのステートを抜けるまで参照することができる。
+    - **既知の不具合: この配列の3番目の要素内では `invokeOutput` の型を正しく認識することができない。`unknown` になるときには定義順を変更すること。**
 
-  - 引数 `service`
-    - service 引数には直接マシンや関数を指定することも、 makeMachine の MachineConfig の services で登録したサービス名を指定することもできる。
+  - 引数 `srcService`
+    - srcService 引数には直接マシンや関数を指定することも、 makeMachine の MachineConfig の services で登録したサービス名を指定することもできる。
     - 関数をリテラルで指定する場合、その関数が引数を受け取るように定義すると型推論が上手く効かなくなるので、その場合は関数を `defServiceFn` 関数でラップしたうえで関数の引数に型を指定して定義すること。
     - サービス関数には4つの引数（`input: InvocationInput, emit: Emit, listen: Listen, signal: AbortSignal`）が渡され、戻り値が `':done:'` イベントの output として使われる。
       - ただし、サービス関数が関数を返すと、`':done:'` イベントは発火しない。その関数はクリーンアップ関数と見なされ、そのステートを抜けるときに発火する。
       - emit や listen で送出したり受けたりするイベントは親のイベントではなくこの関数独自に定義した型になる。
       - サービス関数に渡される4つの引数
-        - `input: InvocationInput` - config の input から渡された値
+        - `input: InvocationInput`
+          - config の input から渡された値。input が定義されていない場合 CommonArgs が渡されるが、型の上では any が渡されるので注意（`as` を使って指定しなおすなどするとよい）
         - `emit: (event: EmittableEvent) => void`
           - 子から親に通信するときに使用する関数。この関数の引数に渡したイベントオブジェクトは `...events`引数で購読できる。
           - これに渡すことのできるイベント種類は親の Event ではなく、この関数自身が独自に定義することのできるイベントである。
@@ -741,7 +743,9 @@ idle 内で LOGIN_SUCCESS を受け取ると、定義に従い "loggedIn" ステ
           - その関数がもうすでに停止扱いになったかどうかを内部から検知するためのオブジェクト。`signal.aborted` が `ture` のとき、その関数はステートを抜けたなどの理由で停止扱いになっている。
   - 引数 `config` - オプショナルな設定オブジェクト。以下のプロパティを持つことができる。
     - `input?: (args: CommonArgs) => InvocationInput`
-      - この関数の戻り値を service の input 値として利用することができる。どんな型でも良い。
+      - この関数の戻り値を srcService の input 値として利用することができる。どんな型でも良い。
+      - これが未指定のとき、便宜上 CommonArgs が代わりに渡されるが、TypeScript は渡される型を正しく認識しないので `as` を用いるなどして手動で指定すること。
+        - NOTE: input が未指定のときに何が渡されるのかは後の版で仕様が変更される可能性がある
     - `subKey?: string|number`
       - services に登録しているサービスの内、同じ名前のサービスを複数同時に起動するときにはこれの設定が必須である。そうでなければエラーが発生する。
       - これは名前付きサービスはその名前で起動されるが、同じ名前で複数起動できないためであり、それの回避のためである。
@@ -779,6 +783,7 @@ idle 内で LOGIN_SUCCESS を受け取ると、定義に従い "loggedIn" ステ
     - input に副作用をもたらす関数を渡してマシン内部で実行するという使い方もできるが、どちらかというと、副作用は emit を通じて行われるべきである。
   - `invokeOutput`
     - `invoke` 関数内の、stateDefinition 引数内の処理でのみ有効。invoke の出力をこのプロパティを介して参照することができる。
+    - 既知の不具合: `invoke` の引数 `stateDefinition` 配列の3番目の要素内では invokeOutput の型を正しく認識することができない。`unknown` になるときには定義順を変更すること。
 
 参考までに、この種の関数には以下のものがある:
 - makeMachine の MachineConfig.output, guard, actionsやguards の params, invoke の input, final
@@ -794,7 +799,7 @@ entryHook や exitHook や on で使うことができる ActionFn の第一引�
     - マシンの場合、 MachineConfig.types.emittable で型を指定する。
   - ランタイム側からは runtime.onEmitted でこのイベントを購読できる。
   - もし invoke されているサービスから emit した場合、 invoke 関数内の on から購読することができる。
-- `sendTo: (service: string, subKey?: string|number, event: EventOfService) => void`
+- `sendTo: (serviceName: string, subKey?: string|number, event: EventOfService) => void`
   - invoke されて現在起動しているマシンや関数にイベントを send する。
   - 受け付けられるイベントはマシンの場合そのマシンが send で受け取れるイベント、関数の場合、listen で登録されているイベントである。
   - MachineConfig の services に登録されたサービスしか対象にできない（invoke にリテラル関数やマシン定義を直接渡したときには使えない）。services に登録した名前でサービスを指定する。

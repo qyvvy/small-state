@@ -617,7 +617,7 @@ export function launchInvocations<E extends SendableEvent, S extends ServiceReco
       )
     }
 
-    const inputValue = input && typeof input === 'function' ? input(fnBaseParam) : undefined
+    const inputValue = input && typeof input === 'function' ? input(fnBaseParam) : fnBaseParam
 
     switch (srcType) {
       case 'machine': {
